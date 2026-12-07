@@ -414,7 +414,7 @@ fn validate_plan(plan: &InstallationPlan) -> Result<(), DomainError> {
     }
     let mut ids = std::collections::BTreeSet::new();
     for operation in &plan.operations {
-        if !ids.insert(&operation.id) {
+        if !ids.insert(operation.id.clone()) {
             return Err(DomainError::DuplicateOperationId(operation.id.to_string()));
         }
         if operation.summary.trim().is_empty() {
@@ -423,14 +423,14 @@ fn validate_plan(plan: &InstallationPlan) -> Result<(), DomainError> {
                 reason: "must not be empty".into(),
             });
         }
-        if matches!(operation.target, OperationTarget::LiveEnvironment)
+        if matches!(&operation.target, OperationTarget::LiveEnvironment)
             && plan.mode != ExecutionMode::FullInstall
         {
             return Err(DomainError::InvalidTargetContext(
                 "Setup operations cannot target the Live environment".into(),
             ));
         }
-        if matches!(operation.target, OperationTarget::BlockDevice(_))
+        if matches!(&operation.target, OperationTarget::BlockDevice(_))
             && plan.mode != ExecutionMode::FullInstall
         {
             return Err(DomainError::InvalidTargetContext(
@@ -473,4 +473,104 @@ pub struct RunReport {
     pub plan_id: PlanId,
     pub results: Vec<OperationResult>,
     pub completed: bool,
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_plan() -> InstallationPlan {
+        let target = TargetContext::setup("/mnt/test", None).expect("valid target");
+        InstallationPlan {
+            id: PlanId::new("plan-1").expect("valid id"),
+            mode: ExecutionMode::Setup,
+            target,
+            selected_profiles: vec![],
+            selected_components: vec![],
+            operations: vec![Operation {
+                id: OperationId::new("install-base").expect("valid id"),
+                component: None,
+                summary: "Install a package".into(),
+                kind: OperationKind::InstallPackages {
+                    packages: vec![PackageName::new("vim").expect("valid package")],
+                },
+                target: OperationTarget::TargetSystem,
+                risk: OperationRisk::Low,
+                privilege: PrivilegeRequirement::Elevated,
+                depends_on: vec![],
+            }],
+            warnings: vec![],
+            assumptions: vec![],
+            fingerprint: PlanFingerprint::from_sha256_hex("a".repeat(64)).expect("valid hash"),
+        }
+    }
+
+    #[test]
+    fn identifiers_reject_path_and_whitespace_characters() {
+        assert!(ProfileId::new("desktop/profile").is_err());
+        assert!(ComponentId::new("two words").is_err());
+        assert!(ProfileId::new("desktop-main").is_ok());
+    }
+
+    #[test]
+    fn setup_target_requires_absolute_root_and_has_no_live_root() {
+        assert!(TargetContext::setup("relative", None).is_err());
+        let target = TargetContext::setup("/mnt/system", None).expect("valid target");
+        assert_eq!(target.mode(), ExecutionMode::Setup);
+        assert!(target.live_root().is_none());
+    }
+
+    #[test]
+    fn full_install_requires_distinct_absolute_roots() {
+        assert!(TargetContext::full_install("/mnt/arch", "/mnt/arch", None).is_err());
+        let target = TargetContext::full_install("/mnt/arch", "/", None).expect("valid roots");
+        assert_eq!(target.live_root(), Some(Path::new("/")));
+    }
+
+    #[test]
+    fn approval_is_bound_to_exact_plan_fingerprint() {
+        let plan = test_plan();
+        let wrong = PlanFingerprint::from_sha256_hex("b".repeat(64)).expect("valid hash");
+        assert_eq!(
+            ApprovedPlan::new(plan.clone(), UserApproval::confirm(wrong)),
+            Err(DomainError::ApprovalDoesNotMatchPlan)
+        );
+        let approval = UserApproval::confirm(plan.fingerprint.clone());
+        assert!(ApprovedPlan::new(plan, approval).is_ok());
+    }
+
+    #[test]
+    fn setup_plan_cannot_target_live_environment_or_block_device() {
+        let mut plan = test_plan();
+        plan.operations[0].target = OperationTarget::LiveEnvironment;
+        assert!(ApprovedPlan::new(
+            plan.clone(),
+            UserApproval::confirm(plan.fingerprint.clone())
+        ).is_err());
+
+        plan.operations[0].target = OperationTarget::BlockDevice("/dev/sda".into());
+        assert!(ApprovedPlan::new(
+            plan.clone(),
+            UserApproval::confirm(plan.fingerprint.clone())
+        ).is_err());
+    }
+
+    #[test]
+    fn plan_rejects_duplicate_operation_ids_and_unknown_dependencies() {
+        let mut plan = test_plan();
+        let mut second = plan.operations[0].clone();
+        second.depends_on.push(OperationId::new("missing").expect("valid id"));
+        plan.operations.push(second);
+        assert!(ApprovedPlan::new(
+            plan.clone(),
+            UserApproval::confirm(plan.fingerprint.clone())
+        ).is_err());
+    }
+
+    #[test]
+    fn fingerprint_requires_sha256_hex() {
+        assert!(PlanFingerprint::from_sha256_hex("abc").is_err());
+        assert!(PlanFingerprint::from_sha256_hex("g".repeat(64)).is_err());
+    }
 }
