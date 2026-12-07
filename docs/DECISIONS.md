@@ -85,3 +85,13 @@ Resolve before implementing the affected capability.
 3. Record accepted changes with a new decision ID or explicit supersession.
 4. Update architecture/workspace documents and tests in the same change.
 5. Until accepted, implementation follows the latest accepted decision.
+
+
+### D-019 — Crate interface ownership
+**Accepted.** Public contracts are defined in [INTERFACES.md](INTERFACES.md). Canonical Forge values and invariants belong to `forge-domain`; TOML parsing/conversion belongs to `forge-components`; system capabilities and target-aware providers belong to `forge-system`; approved operation lifecycle and run state belong to `forge-executor`; use cases and orchestration belong to `forge-core`; CLI and TUI are adapters over core only. The dependency graph in the interface contract is binding.
+
+### D-020 — Serialization boundaries
+**Accepted.** TOML manifest DTOs and their Serde representation are owned by `forge-components`. Persistent run-state DTOs and their storage encoding are owned by `forge-executor`. `forge-domain` remains independent of TOML and persistence formats and is the canonical in-memory model. Format changes require explicit versioning/migration at the owning boundary.
+
+### D-021 — Synchronous first-release interfaces
+**Accepted.** Initial application and provider APIs are synchronous. Long-running TUI workflows run on a worker thread and report structured events to the UI. An async runtime is not introduced until an implementation requirement justifies it.
