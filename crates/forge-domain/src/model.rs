@@ -386,10 +386,11 @@ impl PlanFingerprint {
         } else {
             hash_field(&mut hash, "no-user");
         }
+        hash_count(&mut hash, plan.selected_profiles.len());
         for id in &plan.selected_profiles { hash_field(&mut hash, id.as_str()); }
-        hash_field(&mut hash, "profiles-end");
+        hash_count(&mut hash, plan.selected_components.len());
         for id in &plan.selected_components { hash_field(&mut hash, id.as_str()); }
-        hash_field(&mut hash, "components-end");
+        hash_count(&mut hash, plan.operations.len());
         for op in &plan.operations {
             hash_field(&mut hash, op.id.as_str());
             hash_optional(&mut hash, op.component.as_ref().map(ComponentId::as_str));
@@ -397,6 +398,7 @@ impl PlanFingerprint {
             match &op.kind {
                 OperationKind::InstallPackages { packages } => {
                     hash_field(&mut hash, "install-packages");
+                    hash_count(&mut hash, packages.len());
                     for package in packages { hash_field(&mut hash, package.as_str()); }
                 }
                 OperationKind::DeployFile { source, destination, backup_existing } => {
@@ -430,13 +432,15 @@ impl PlanFingerprint {
                 PrivilegeRequirement::User => "privilege-user",
                 PrivilegeRequirement::Elevated => "privilege-elevated",
             });
+            hash_count(&mut hash, op.depends_on.len());
             for dependency in &op.depends_on { hash_field(&mut hash, dependency.as_str()); }
-            hash_field(&mut hash, "operation-end");
         }
+        hash_count(&mut hash, plan.warnings.len());
         for warning in &plan.warnings {
             hash_field(&mut hash, &warning.code);
             hash_field(&mut hash, &warning.message);
         }
+        hash_count(&mut hash, plan.assumptions.len());
         for assumption in &plan.assumptions { hash_field(&mut hash, &assumption.description); }
         let digest = hash.finalize();
         let mut hex = String::with_capacity(64);
@@ -448,6 +452,10 @@ impl PlanFingerprint {
 fn hash_field(hash: &mut Sha256, value: &str) {
     hash.update((value.len() as u64).to_be_bytes());
     hash.update(value.as_bytes());
+}
+
+fn hash_count(hash: &mut Sha256, count: usize) {
+    hash.update((count as u64).to_be_bytes());
 }
 
 fn hash_optional(hash: &mut Sha256, value: Option<&str>) {
