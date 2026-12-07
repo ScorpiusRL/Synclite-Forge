@@ -263,6 +263,17 @@ pub trait ServiceProvider: Send + Sync {
 
 A separate `StorageProvider` is reserved for enumerating and changing block devices/filesystems in Full Install. It must not be used by Setup. Its destructive methods are implemented only after the storage identity and confirmation contract is specified and tested.
 
+The system crate exposes a provider aggregate for dependency injection. Storage is unavailable until its implementation is deliberately supplied:
+
+```rust
+pub struct SystemProviders {
+    pub packages: Arc<dyn PackageProvider>,
+    pub files: Arc<dyn FileProvider>,
+    pub services: Arc<dyn ServiceProvider>,
+    pub storage: Option<Arc<dyn StorageProvider>>,
+}
+```
+
 The provider set is injected into the executor. A provider can be replaced by a fake implementation in tests. Provider traits accept domain/request values and return structured results; they do not return human-oriented command output as the API.
 
 **Process execution**
