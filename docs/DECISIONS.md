@@ -95,3 +95,7 @@ Resolve before implementing the affected capability.
 
 ### D-021 — Synchronous first-release interfaces
 **Accepted.** Initial application and provider APIs are synchronous. Long-running TUI workflows run on a worker thread and report structured events to the UI. An async runtime is not introduced until an implementation requirement justifies it.
+
+
+### D-022 — Canonical plan fingerprint verification
+**Accepted.** The domain model owns the canonical SHA-256 fingerprint contract for approval-relevant plan data. The application layer creates the plan and obtains its fingerprint through the domain API; ApprovedPlan verifies both the user approval binding and the fingerprint against the complete plan before it can be constructed. This prevents a plan from being modified while retaining an earlier approval. The canonical encoding is versioned independently from manifest and persistence formats.
