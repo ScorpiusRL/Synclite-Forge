@@ -7,6 +7,7 @@ use std::{
 };
 
 use crate::error::DomainError;
+use sha2::{Digest, Sha256};
 
 macro_rules! string_id {
     ($name:ident) => {
@@ -360,6 +361,95 @@ impl PlanFingerprint {
     }
 
     pub fn as_str(&self) -> &str { &self.0 }
+
+    /// Calculate a deterministic SHA-256 digest over every approval-relevant
+    /// field. Vector order is significant and therefore preserved.
+    pub fn calculate(plan: &InstallationPlan) -> Self {
+        let mut hash = Sha256::new();
+        hash_field(&mut hash, "synclite-forge-plan-v1");
+        hash_field(&mut hash, plan.id.as_str());
+        hash_field(&mut hash, match plan.mode {
+            ExecutionMode::Setup => "setup",
+            ExecutionMode::FullInstall => "full-install",
+        });
+        hash_field(&mut hash, &plan.target.target_root.to_string_lossy());
+        hash_optional(&mut hash, plan.target.live_root.as_ref().map(|p| p.to_string_lossy().as_ref()));
+        if let Some(user) = &plan.target.user {
+            hash_field(&mut hash, "user");
+            hash_field(&mut hash, user.name());
+            hash_field(&mut hash, &user.home().to_string_lossy());
+        } else {
+            hash_field(&mut hash, "no-user");
+        }
+        for id in &plan.selected_profiles { hash_field(&mut hash, id.as_str()); }
+        hash_field(&mut hash, "profiles-end");
+        for id in &plan.selected_components { hash_field(&mut hash, id.as_str()); }
+        hash_field(&mut hash, "components-end");
+        for op in &plan.operations {
+            hash_field(&mut hash, op.id.as_str());
+            hash_optional(&mut hash, op.component.as_ref().map(ComponentId::as_str));
+            hash_field(&mut hash, &op.summary);
+            match &op.kind {
+                OperationKind::InstallPackages { packages } => {
+                    hash_field(&mut hash, "install-packages");
+                    for package in packages { hash_field(&mut hash, package.as_str()); }
+                }
+                OperationKind::DeployFile { source, destination, backup_existing } => {
+                    hash_field(&mut hash, "deploy-file");
+                    hash_field(&mut hash, source);
+                    hash_field(&mut hash, destination);
+                    hash_field(&mut hash, if *backup_existing { "backup" } else { "no-backup" });
+                }
+                OperationKind::SetServiceEnabled { service, enabled } => {
+                    hash_field(&mut hash, "set-service-enabled");
+                    hash_field(&mut hash, service.as_str());
+                    hash_field(&mut hash, if *enabled { "enabled" } else { "disabled" });
+                }
+            }
+            match &op.target {
+                OperationTarget::TargetSystem => hash_field(&mut hash, "target-system"),
+                OperationTarget::TargetHome => hash_field(&mut hash, "target-home"),
+                OperationTarget::LiveEnvironment => hash_field(&mut hash, "live-environment"),
+                OperationTarget::BlockDevice(identity) => {
+                    hash_field(&mut hash, "block-device");
+                    hash_field(&mut hash, identity);
+                }
+            }
+            hash_field(&mut hash, match op.risk {
+                OperationRisk::Low => "risk-low",
+                OperationRisk::Moderate => "risk-moderate",
+                OperationRisk::High => "risk-high",
+                OperationRisk::Destructive => "risk-destructive",
+            });
+            hash_field(&mut hash, match op.privilege {
+                PrivilegeRequirement::User => "privilege-user",
+                PrivilegeRequirement::Elevated => "privilege-elevated",
+            });
+            for dependency in &op.depends_on { hash_field(&mut hash, dependency.as_str()); }
+            hash_field(&mut hash, "operation-end");
+        }
+        for warning in &plan.warnings {
+            hash_field(&mut hash, &warning.code);
+            hash_field(&mut hash, &warning.message);
+        }
+        for assumption in &plan.assumptions { hash_field(&mut hash, &assumption.description); }
+        let digest = hash.finalize();
+        let mut hex = String::with_capacity(64);
+        for byte in digest { use std::fmt::Write as _; let _ = write!(&mut hex, "{byte:02x}"); }
+        Self(hex)
+    }
+}
+
+fn hash_field(hash: &mut Sha256, value: &str) {
+    hash.update((value.len() as u64).to_be_bytes());
+    hash.update(value.as_bytes());
+}
+
+fn hash_optional(hash: &mut Sha256, value: Option<&str>) {
+    match value {
+        Some(value) => { hash_field(hash, "some"); hash_field(hash, value); }
+        None => hash_field(hash, "none"),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -395,7 +485,7 @@ pub struct ApprovedPlan {
 
 impl ApprovedPlan {
     pub fn new(plan: InstallationPlan, approval: UserApproval) -> Result<Self, DomainError> {
-        if !approval.confirmed || approval.fingerprint != plan.fingerprint {
+        if !approval.confirmed\n            || approval.fingerprint != plan.fingerprint\n            || PlanFingerprint::calculate(&plan) != plan.fingerprint\n        {
             return Err(DomainError::ApprovalDoesNotMatchPlan);
         }
         validate_plan(&plan)?;
