@@ -680,7 +680,8 @@ mod tests {
     #[test]
     fn duplicate_operation_ids_are_rejected() {
         let mut plan = test_plan();
-        plan.operations.push(plan.operations[0].clone());
+        let duplicate = plan.operations[0].clone();
+        plan.operations.push(duplicate);
         plan.fingerprint = PlanFingerprint::calculate(&plan);
         assert!(ApprovedPlan::new(
             plan.clone(),
