@@ -1,6 +1,6 @@
 # Synclite Forge — Architecture Specification
 
-**Status:** Draft for implementation planning  
+**Status:** Accepted architecture baseline; implementation is in progress  
 **Target:** Arch Linux, x86_64 initially  
 **Primary language:** Rust  
 **Integration language:** Bash, limited to small, auditable integrations with Arch tooling  
@@ -218,7 +218,7 @@ Provider implementations return structured results and errors. Avoid parsing hum
 
 ## 5. Rust workspace
 
-Proposed target layout:
+Initial implemented workspace layout:
 
 ~~~text
 synclite-forge/
@@ -240,7 +240,7 @@ synclite-forge/
 └── docs/
 ~~~
 
-The crate list can be simplified if early prototypes show that a separate crate adds friction. Preserve logical boundaries even if some modules temporarily share a crate.
+The initial seven-crate workspace is implemented. Its responsibilities and dependency rules are maintained in [WORKSPACE.md](WORKSPACE.md). Any future consolidation or split must be justified and recorded in [DECISIONS.md](DECISIONS.md).
 
 | Crate | Responsibility |
 |---|---|
@@ -807,9 +807,9 @@ Exact command invocation and target-root handling must be encapsulated in tested
 
 ---
 
-## 19. Open decisions
+## 19. Deferred decisions
 
-Resolve these before implementing the relevant phase; do not silently decide them through defaults.
+The binding decision register is [DECISIONS.md](DECISIONS.md). This section is a technical summary; update both documents when a deferred item is resolved. Resolve these before implementing the relevant phase; do not silently decide them through defaults.
 
 1. Exact privilege boundary: sudo subprocess, dedicated helper or polkit.
 2. Whether the first Full Install supports only UEFI.
@@ -825,6 +825,8 @@ Resolve these before implementing the relevant phase; do not silently decide the
 ---
 
 ## 20. First implementation milestone
+
+The workspace bootstrap now exists. This does not mean the milestone below is complete: inspection, TOML validation, planning, file deployment and verification remain unimplemented.
 
 The first useful milestone is not a full OS installer. It is a safe Setup prototype.
 
