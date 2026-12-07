@@ -667,8 +667,21 @@ mod tests {
     fn plan_rejects_duplicate_operation_ids_and_unknown_dependencies() {
         let mut plan = test_plan();
         let mut second = plan.operations[0].clone();
+        second.id = OperationId::new("install-extra").expect("valid id");
         second.depends_on.push(OperationId::new("missing").expect("valid id"));
         plan.operations.push(second);
+        plan.fingerprint = PlanFingerprint::calculate(&plan);
+        assert!(ApprovedPlan::new(
+            plan.clone(),
+            UserApproval::confirm(plan.fingerprint.clone())
+        ).is_err());
+    }
+
+    #[test]
+    fn duplicate_operation_ids_are_rejected() {
+        let mut plan = test_plan();
+        plan.operations.push(plan.operations[0].clone());
+        plan.fingerprint = PlanFingerprint::calculate(&plan);
         assert!(ApprovedPlan::new(
             plan.clone(),
             UserApproval::confirm(plan.fingerprint.clone())
