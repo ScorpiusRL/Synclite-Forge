@@ -150,6 +150,10 @@ pub struct ApprovedPlan {
 
 Constructors for IDs and target contexts must validate inputs. Fields that could bypass invariants should not be freely mutable from other crates. Domain errors describe invalid values or impossible state transitions, not failures to run an OS command.
 
+Stable identifiers use ASCII alphanumerics plus `-`, `_` and `.`, must start and end with an alphanumeric character, and are length-limited so that empty values, `..` and option-like names are impossible. `PackageName` follows Arch package naming rules. Target roots and target homes are absolute, UTF-8, lexically normalized and may not contain `..`. Managed relative paths (desired files and deployment operations) are relative to a declared root and may not be absolute or contain `..`. These are lexical checks only; symlink resolution and real containment checks remain in `forge-system` immediately before I/O.
+
+`UserApproval` records a confirmation decision at the application trust boundary. The domain verifies that it is bound to the exact plan fingerprint, but it cannot prove that a human actually reviewed the plan. Only `forge-core` may create one, and only after explicit user confirmation.
+
 The domain crate remains independent from TOML and terminal presentation. It should not expose manifest-specific DTOs. It owns the versioned canonical SHA-256 fingerprint calculation for approval-relevant plan fields; ApprovedPlan recomputes and verifies that digest before accepting an approval.
 
 ### 4.2 `forge-components` — definition boundary
