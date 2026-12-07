@@ -240,7 +240,7 @@ synclite-forge/
 └── docs/
 ~~~
 
-The initial seven-crate workspace is implemented. Its responsibilities and dependency rules are maintained in [WORKSPACE.md](WORKSPACE.md). Any future consolidation or split must be justified and recorded in [DECISIONS.md](DECISIONS.md).
+The initial seven-crate workspace is implemented. Its responsibilities and dependency rules are maintained in [WORKSPACE.md](WORKSPACE.md); public APIs, data flow and cross-crate contracts are specified in [INTERFACES.md](INTERFACES.md). Any future consolidation or split must be justified and recorded in [DECISIONS.md](DECISIONS.md).
 
 | Crate | Responsibility |
 |---|---|

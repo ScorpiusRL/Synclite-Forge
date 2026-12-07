@@ -53,7 +53,7 @@ Both modes use one shared Rust core and the same component definitions. The firs
 
 The core owns planning and orchestration. System-specific operations are isolated behind providers and typed operations. The TUI collects choices and displays progress; it does not perform privileged changes itself.
 
-Read the project documents in this order: [Architecture](docs/ARCHITECTURE.md), [Accepted decisions](docs/DECISIONS.md), and [Rust workspace guide](docs/WORKSPACE.md). The decision register is binding; unresolved topics are explicitly listed there.
+Read the project documents in this order: [Architecture](docs/ARCHITECTURE.md), [Accepted decisions](docs/DECISIONS.md), [Rust workspace guide](docs/WORKSPACE.md), and [Crate interface contract](docs/INTERFACES.md). The decision register is binding; unresolved topics are explicitly listed there.
 
 ## Planned technology
 

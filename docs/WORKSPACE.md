@@ -2,7 +2,7 @@
 
 **Status:** Initial implementation baseline
 
-This document maps the system architecture to the actual Rust workspace.
+This document maps the system architecture to the actual Rust workspace. The detailed public contracts, data flow, error ownership and implementation order are specified in [INTERFACES.md](INTERFACES.md).
 
 ## Crate responsibilities
 

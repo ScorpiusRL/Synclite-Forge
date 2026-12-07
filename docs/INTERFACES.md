@@ -1,0 +1,630 @@
+# Synclite Forge — Crate Interface Contract
+
+**Status:** Accepted interface baseline for the initial implementation  
+**Last reviewed:** 2026-12-07  
+**Scope:** Public contracts between the seven Rust workspace crates
+
+This document turns the responsibilities in [WORKSPACE.md](WORKSPACE.md) into implementable boundaries. It defines which crate owns each concept, which direction data travels, and what the public API of each layer is allowed to do.
+
+The signatures below are interface sketches: names and minor field details may be refined while implementing a crate, but ownership, dependency direction, side-effect boundaries and safety guarantees are normative. A change to those guarantees requires an architecture decision update.
+
+This document describes the intended contract, not implemented functionality.
+
+---
+
+## 1. Design rules
+
+1. **Domain types cross crate boundaries.** Crates exchange validated domain values, not TOML documents, terminal widgets, raw process output or untyped maps.
+2. **One owner per responsibility.** A concept has one authoritative crate. Other crates may use it, but must not reimplement it.
+3. **Dependencies point inward.** Frontends call the application layer; the application layer orchestrates domain and infrastructure crates.
+4. **Definitions never perform actions.** Loading and validating a profile cannot inspect or mutate the host system.
+5. **Plans are data, execution is a separate capability.** Planning is read-only. The executor receives a validated and explicitly approved plan.
+6. **Every system mutation is typed and targeted.** A provider receives a known operation and an explicit target context. It never evaluates a command string from a manifest.
+7. **Errors remain structured.** Each crate owns its error type and preserves lower-level errors as sources.
+8. **The first implementation is synchronous.** Long-running TUI workflows run outside the rendering loop; an async runtime is not introduced without a demonstrated need.
+
+---
+
+## 2. Dependency graph
+
+The allowed workspace dependency graph is:
+
+```text
+forge-cli ─────────┐
+                  ├──> forge-core ───> forge-domain
+forge-tui ────────┘         │
+                            ├──> forge-components ───> forge-domain
+                            ├──> forge-system ───────> forge-domain
+                            └──> forge-executor ─────> forge-system
+                                                      └──> forge-domain
+```
+
+The graph is intentionally aligned with the current `Cargo.toml` files.
+
+| Crate | May depend on workspace crates | Must not depend on |
+|---|---|---|
+| `forge-domain` | None | Every other workspace crate |
+| `forge-components` | `forge-domain` | `forge-core`, `forge-system`, `forge-executor`, frontends |
+| `forge-system` | `forge-domain` | `forge-core`, `forge-components`, `forge-executor`, frontends |
+| `forge-executor` | `forge-domain`, `forge-system` | `forge-core`, `forge-components`, frontends |
+| `forge-core` | All four inner crates | `forge-cli`, `forge-tui` |
+| `forge-cli` | `forge-core` | Direct provider/executor use |
+| `forge-tui` | `forge-core` | Direct provider/executor use |
+
+A dependency in the forbidden direction is not solved by adding another workspace dependency. Move the shared abstraction to `forge-domain` when it is a true domain concept, or expose a narrow port from the infrastructure crate that owns the capability.
+
+---
+
+## 3. Ownership map
+
+| Concept | Authoritative owner | Contract |
+|---|---|---|
+| IDs, profile/component/preset model, target model | `forge-domain` | Canonical, validated values; no I/O |
+| Desired/observed state, operation, plan, approval, results | `forge-domain` | Shared business vocabulary |
+| TOML schema, parsing, migrations, definition registry | `forge-components` | TOML becomes domain values here |
+| Linux/Arch inspection and system provider interfaces/adapters | `forge-system` | Explicit system capabilities and target-aware operations |
+| Operation ordering, lifecycle, checkpoints and run persistence | `forge-executor` | Applies approved typed operations |
+| Use cases, dependency resolution, planning and approval orchestration | `forge-core` | Single application API for all frontends |
+| Argument parsing and terminal output for commands | `forge-cli` | Thin command-line adapter |
+| Screens, navigation, prompts and progress presentation | `forge-tui` | Thin interactive adapter |
+
+### Canonical model rule
+
+A struct representing a Forge concept must be defined once in `forge-domain`. For example, `ProfileId` must not be redefined separately in `forge-components` and `forge-core`.
+
+A crate may define private transport or persistence structs when it owns that boundary. Those structs must be converted to/from canonical domain values before crossing the boundary.
+
+---
+
+## 4. Crate contracts
+
+### 4.1 `forge-domain` — shared language and invariants
+
+**Owns**
+
+- Strongly typed IDs: `ProfileId`, `ComponentId`, `PresetId`, `OperationId`, `PlanId`, `RunId`.
+- Canonical `Profile`, `ComponentDefinition` and `InstallationPreset` values.
+- `ExecutionMode` and `TargetContext`.
+- Hardware, operating-system and observed-state models.
+- Desired-state models and component dependency/conflict declarations.
+- Typed `Operation`, `OperationKind`, risk and privilege classifications.
+- `InstallationPlan`, plan fingerprint, approval data and `ApprovedPlan`.
+- Run state, operation result, verification result and report models.
+- Domain validation errors and invariant checks.
+
+**Must not do**
+
+- Read files, parse TOML or access environment variables.
+- Spawn processes or call Linux/Arch APIs.
+- Write files, install packages or manage services.
+- Depend on any other workspace crate.
+- Contain TUI presentation strings as a substitute for structured state.
+
+**Target contract**
+
+Every plan has an explicit target. The domain model distinguishes at least:
+
+- `Setup`: the already installed system is the target.
+- `FullInstall`: the Live environment and the installed target root are distinct.
+
+The target context carries explicit roots and, when applicable, the selected target user/home. An operation identifies its intended scope (for example target system, target home, Live environment or a specific block device). A provider must never guess a root from the current working directory or silently substitute the Live root for the installed target.
+
+The domain checks semantic invariants. Filesystem canonicalization, symlink checks and containment enforcement belong to `forge-system`, immediately before a filesystem operation.
+
+**Public surface (illustrative)**
+
+```rust
+pub struct ProfileId(/* validated stable identifier */);
+pub struct ComponentId(/* validated stable identifier */);
+
+pub enum ExecutionMode {
+    Setup,
+    FullInstall,
+}
+
+pub struct TargetContext {
+    // Explicit mode, target root, optional Live root and target user.
+}
+
+pub enum OperationTarget {
+    TargetSystem,
+    TargetHome,
+    LiveEnvironment,
+    BlockDevice(/* stable device identity */),
+}
+
+pub struct Operation {
+    // ID, typed kind, target, risk, privilege, dependencies,
+    // preconditions and verification specification.
+}
+
+pub struct InstallationPlan {
+    // ID, mode, target, selected definitions, ordered operations,
+    // warnings, assumptions and deterministic fingerprint.
+}
+
+pub struct ApprovedPlan {
+    // A plan paired with approval bound to its exact fingerprint.
+}
+```
+
+Constructors for IDs and target contexts must validate inputs. Fields that could bypass invariants should not be freely mutable from other crates. Domain errors describe invalid values or impossible state transitions, not failures to run an OS command.
+
+The domain crate remains independent from TOML and terminal presentation. It should not expose manifest-specific DTOs.
+
+### 4.2 `forge-components` — definition boundary
+
+**Owns**
+
+- Versioned TOML DTOs for profiles, components and installation presets.
+- TOML parsing and schema/version validation.
+- Conversion from parsed documents to canonical `forge-domain` models.
+- Definition migrations, duplicate-ID checks and registry construction.
+- An immutable in-memory `DefinitionRegistry`.
+
+**Does not own**
+
+- Dependency resolution for a selected installation.
+- Current-system inspection or desired-vs-observed comparison.
+- Plan generation, operation execution or system mutation.
+- Runtime decisions about a disk, user, privilege or target root.
+
+**Public surface (illustrative)**
+
+```rust
+pub struct DefinitionRegistry { /* validated definitions */ }
+
+impl DefinitionRegistry {
+    pub fn load(root: &Path) -> Result<Self, DefinitionError>;
+
+    pub fn profile(&self, id: &ProfileId) -> Option<&Profile>;
+    pub fn component(&self, id: &ComponentId) -> Option<&ComponentDefinition>;
+    pub fn preset(&self, id: &PresetId) -> Option<&InstallationPreset>;
+}
+```
+
+The actual TOML DTO structs stay private to this crate unless there is a concrete tooling use case for exporting a schema. Other crates consume the resulting domain values, not deserialized TOML structs.
+
+Loading fails clearly for unreadable files, malformed TOML, unsupported schema versions, invalid identifiers, duplicate definitions, unknown required fields and invalid references. No partial registry is returned as though it were complete.
+
+The registry checks document structure and referential integrity. The application planner in `forge-core` resolves transitive dependencies, cycles, compatibility, conflicts and deterministic order for a particular request.
+
+No manifest field may contain an unrestricted shell command or executable snippet.
+
+### 4.3 `forge-system` — operating-system boundary
+
+**Owns**
+
+- Read-only Linux/Arch and hardware detection.
+- Concrete adapters for supported system facilities.
+- Narrow provider traits for packages, files, services and storage.
+- Explicit target resolution and filesystem safety checks.
+- Structured process invocation used internally by adapters.
+
+**Core read interface (illustrative)**
+
+```rust
+pub trait SystemInspector: Send + Sync {
+    fn inspect(
+        &self,
+        target: &TargetContext,
+        scope: InspectionScope,
+    ) -> Result<SystemSnapshot, SystemError>;
+}
+```
+
+Inspection is read-only. Missing information is represented as unknown/unavailable, not silently converted to a negative fact. Hardware findings are advisory and never constitute permission to make a destructive change.
+
+**Mutation capability interfaces (illustrative)**
+
+```rust
+pub trait PackageProvider: Send + Sync {
+    fn installed(
+        &self,
+        target: &TargetContext,
+    ) -> Result<PackageSnapshot, SystemError>;
+
+    fn install(
+        &self,
+        target: &TargetContext,
+        packages: &[PackageName],
+    ) -> Result<ProviderActionResult, SystemError>;
+}
+
+pub trait FileProvider: Send + Sync {
+    fn inspect(
+        &self,
+        target: &TargetContext,
+        path: &ManagedPath,
+    ) -> Result<FileObservation, SystemError>;
+
+    fn deploy(
+        &self,
+        target: &TargetContext,
+        request: &FileDeployment,
+    ) -> Result<ProviderActionResult, SystemError>;
+}
+
+pub trait ServiceProvider: Send + Sync {
+    fn inspect(
+        &self,
+        target: &TargetContext,
+        service: &ServiceName,
+    ) -> Result<ServiceObservation, SystemError>;
+
+    fn set_enabled(
+        &self,
+        target: &TargetContext,
+        service: &ServiceName,
+        enabled: bool,
+    ) -> Result<ProviderActionResult, SystemError>;
+}
+```
+
+A separate `StorageProvider` is reserved for enumerating and changing block devices/filesystems in Full Install. It must not be used by Setup. Its destructive methods are implemented only after the storage identity and confirmation contract is specified and tested.
+
+The system crate exposes a provider aggregate for dependency injection. Storage is unavailable until its implementation is deliberately supplied:
+
+```rust
+pub struct SystemProviders {
+    pub packages: Arc<dyn PackageProvider>,
+    pub files: Arc<dyn FileProvider>,
+    pub services: Arc<dyn ServiceProvider>,
+    pub storage: Option<Arc<dyn StorageProvider>>,
+}
+```
+
+The provider set is injected into the executor. A provider can be replaced by a fake implementation in tests. Provider traits accept domain/request values and return structured results; they do not return human-oriented command output as the API.
+
+**Process execution**
+
+Only `forge-system` adapters may invoke OS processes. They construct executable + argument arrays with explicit environment and working directory where required. They must not concatenate manifest data into a shell command, call `sh -c` for convenience, or allow profiles to choose arbitrary executables.
+
+The exact privilege mechanism remains deferred under D-011. The interface must therefore make privilege requirements explicit without assuming that the whole application runs as root.
+
+### 4.4 `forge-executor` — operation lifecycle
+
+**Owns**
+
+- Deterministic execution order for an approved plan.
+- Operation state transitions and precondition checks.
+- Dispatch from typed operation kinds to the matching system provider.
+- Verification after an operation.
+- Retry/resume policy and checkpoints.
+- Run records, persistence abstraction and execution events.
+
+**Accepts**
+
+- `ApprovedPlan`, never raw TOML, a profile path or an unapproved plan.
+- Injected system provider capabilities.
+- A run-state store implementation.
+
+**Does not own**
+
+- User intent or UI confirmation.
+- Profile parsing, dependency resolution or planning.
+- Concrete pacman/filesystem/systemd command construction.
+- Universal rollback guarantees.
+
+**Public surface (illustrative)**
+
+```rust
+pub trait RunStore: Send + Sync {
+    fn create_run(&self, record: &RunRecord) -> Result<(), StoreError>;
+    fn save_checkpoint(&self, checkpoint: &RunCheckpoint) -> Result<(), StoreError>;
+    fn load_run(&self, id: &RunId) -> Result<Option<RunRecord>, StoreError>;
+}
+
+pub struct Executor { /* providers + RunStore */ }
+
+impl Executor {
+    pub fn execute<F>(
+        &self,
+        plan: ApprovedPlan,
+        emit: F,
+    ) -> Result<RunReport, ExecutionError>
+    where
+        F: FnMut(ExecutionEvent);
+
+    pub fn resume<F>(
+        &self,
+        id: &RunId,
+        emit: F,
+    ) -> Result<RunReport, ExecutionError>
+    where
+        F: FnMut(ExecutionEvent);
+}
+```
+
+Execution begins by validating the approval/plan binding and target. For every operation it checks preconditions, records the transition, invokes the relevant provider, verifies the resulting state and persists a checkpoint. A provider success code alone is not proof that the desired state was achieved.
+
+The first implementation executes operations sequentially in deterministic order. Parallel mutation is out of scope until ordering, locking and failure semantics are proven.
+
+On failure, the executor records the failing operation and stops or follows that operation's explicit recovery policy. It does not claim that every prior operation can be rolled back. Resume re-inspects actual state before deciding whether an operation is already satisfied.
+
+Persistence location and retention policy remain deferred. The `RunStore` abstraction allows an in-memory implementation for tests and a persistent implementation later without moving state ownership into the UI.
+
+### 4.5 `forge-core` — application API
+
+**Owns**
+
+- Application use cases shared by CLI and TUI.
+- Profile/component selection validation.
+- Transitive dependency resolution and deterministic topological ordering.
+- Compatibility and conflict analysis.
+- Desired-vs-observed comparison and read-only plan generation.
+- Approval validation and orchestration of execution/verification.
+- Application-level events and errors.
+
+**Does not own**
+
+- Terminal widgets or CLI argument parsing.
+- TOML parsing internals.
+- Concrete Linux command execution or direct filesystem mutation.
+- Provider-specific command output parsing.
+
+The core is the only public application surface used by frontends.
+
+**Use cases**
+
+```rust
+pub struct ForgeApplication { /* registry, inspector, planner, executor */ }
+
+impl ForgeApplication {
+    pub fn validate_definitions(&self) -> Result<ValidationReport, ApplicationError>;
+
+    pub fn inspect(
+        &self,
+        target: &TargetContext,
+    ) -> Result<SystemSnapshot, ApplicationError>;
+
+    pub fn create_plan(
+        &self,
+        request: PlanRequest,
+    ) -> Result<InstallationPlan, ApplicationError>;
+
+    pub fn approve_plan(
+        &self,
+        plan: InstallationPlan,
+        confirmation: UserApproval,
+    ) -> Result<ApprovedPlan, ApplicationError>;
+
+    pub fn execute_plan<F>(
+        &self,
+        plan: ApprovedPlan,
+        emit: F,
+    ) -> Result<RunReport, ApplicationError>
+    where
+        F: FnMut(ApplicationEvent);
+
+    pub fn resume_run<F>(
+        &self,
+        id: &RunId,
+        emit: F,
+    ) -> Result<RunReport, ApplicationError>
+    where
+        F: FnMut(ApplicationEvent);
+}
+```
+
+The exact method signatures may be split into smaller service types if implementation demonstrates a real test or ownership benefit. The guarantee remains that the frontends receive one application-level API and do not reach around it to call providers.
+
+`create_plan` is read-only. `approve_plan` checks that the approval refers to the exact plan fingerprint. A changed target, selected definition, operation list or relevant plan input invalidates approval. Destructive storage operations also require a distinct confirmation naming the exact device and summarizing the actions; a generic "yes" is insufficient.
+
+### 4.6 `forge-cli` — command-line adapter
+
+**Owns**
+
+- Clap argument and subcommand definitions.
+- Conversion from CLI arguments into core request types.
+- Human-readable text, JSON/report presentation if later supported.
+- Exit codes and top-level application error presentation.
+
+**Must not**
+
+- Resolve dependencies or construct plans itself.
+- Call `forge-system` providers or `forge-executor` directly.
+- Run pacman, systemctl, mount, mkfs or other system commands.
+- Bypass plan approval because a command is non-interactive.
+
+If required choices or confirmations are absent, a non-interactive command fails safely and explains what input is missing.
+
+### 4.7 `forge-tui` — interactive adapter
+
+**Owns**
+
+- Ratatui rendering, navigation, local form/selection state.
+- User prompts and explicit confirmations.
+- Presentation of plans, warnings, execution events and reports.
+
+**Must not**
+
+- Contain business rules, dependency solvers or operation builders.
+- Access providers, process execution or persistent run storage directly.
+- Mutate system files or invoke privileged commands.
+
+The TUI calls `forge-core` use cases. Since the initial APIs are synchronous, long-running work is performed on a worker thread; the UI thread remains responsible for rendering and input. Worker messages carry `ApplicationEvent` values back to the TUI. Do not introduce a runtime solely to keep the TUI responsive.
+
+---
+
+## 5. Shared operation and target contract
+
+An operation is a domain value, not a string command. At minimum it carries:
+
+- Stable `OperationId`.
+- Typed `OperationKind` and its validated parameters.
+- Explicit `OperationTarget`.
+- Optional originating component ID.
+- Human-readable summary for review (not executable content).
+- Declared risk and privilege requirement.
+- Operation dependencies.
+- Preconditions and verification specification.
+- Retry/resume classification.
+
+Initial operation kinds include package installation, file backup/deployment, service enablement and supported system configuration. Storage operations, bootloader installation and base-system installation are future Full Install capabilities, not permission to implement destructive behavior in the Setup milestone.
+
+A target context describes the environment for the entire plan, while each operation's target scope selects the part of that context it may touch. Both are checked by the provider. No operation may resolve its target implicitly.
+
+The operation model must not include `command: String`, `script: String`, arbitrary shell fragments or an equivalent escape hatch.
+
+---
+
+## 6. End-to-end data flow
+
+### Setup: initial safe workflow
+
+```text
+CLI / TUI
+   |
+   v
+forge-core: validate request
+   |                         forge-components
+   |<------------------------ load validated registry
+   |
+   +------------------------> forge-system: read-only inspect
+   |<------------------------ SystemSnapshot
+   |
+   +------------------------> resolve dependencies + conflicts
+   |                         compare desired and observed state
+   |<------------------------ InstallationPlan (read-only)
+   |
+   +------------------------> frontend displays plan
+   |<------------------------ explicit user approval
+   |
+   +------------------------> forge-executor: execute ApprovedPlan
+   |                              |
+   |                              v
+   |                         forge-system providers
+   |                              |
+   |                              v
+   |                         verify + checkpoint
+   |<------------------------ events + RunReport
+   |
+   v
+CLI / TUI displays result
+```
+
+For the first milestone, this flow is limited to non-destructive Setup work: read-only inspection, definition validation, a small dependency graph, dry-run planning, file deployment into a temporary test root, verification and a report.
+
+### Full Install
+
+Full Install uses the same profile/component registry, domain model, planner and executor. It supplies a different `TargetContext` and additional storage/base-install providers. The Live root and installed target root remain distinct throughout the workflow. Disk selection and destructive storage confirmation are separate from software profile selection.
+
+---
+
+## 7. Events and progress
+
+The executor emits structured `ExecutionEvent` values, for example:
+
+- Run created or resumed.
+- Operation started.
+- Operation progress/log line (with sensitive data redacted).
+- Operation completed, skipped, failed or waiting for user action.
+- Verification result.
+- Checkpoint saved.
+- Run completed.
+
+`forge-core` maps executor events to application-level `ApplicationEvent` values and may add planning/validation events. CLI and TUI format those events independently.
+
+Events must identify the run and operation where applicable. They are data, not preformatted terminal escape sequences. Errors and logs must not contain secrets, private key contents or secret environment values.
+
+---
+
+## 8. Error boundaries
+
+Each crate owns its error type:
+
+| Crate | Error type | Examples |
+|---|---|---|
+| `forge-domain` | `DomainError` | Invalid ID, invalid target context, impossible state transition |
+| `forge-components` | `DefinitionError` | File read, TOML parse, schema version, duplicate ID, invalid reference |
+| `forge-system` | `SystemError` | Provider unavailable, command failed, target path unsafe, package manager locked |
+| `forge-executor` | `ExecutionError` | Invalid approval, operation failed, verification failed, checkpoint/store failure |
+| `forge-core` | `ApplicationError` | Invalid request, planning conflict, wrapped definition/system/execution failure |
+
+Use `thiserror` for structured crate errors and preserve the original error as `source` where applicable. `anyhow` is allowed at the outer executable boundary for convenient reporting, but it must not replace typed errors in the libraries.
+
+A lower-level error is not converted into a success-shaped value or an empty snapshot. The application may add context, but it must retain the underlying source and relevant operation/target IDs. User-facing text is produced by the frontends, not stored as the only meaning of an error.
+
+---
+
+## 9. Serialization and persistence boundaries
+
+- TOML manifest DTOs and their Serde implementation belong to `forge-components`.
+- Run-state persistence DTOs and their storage encoding belong to `forge-executor`.
+- `forge-domain` remains free of TOML and storage-format concerns. Its values are the canonical in-memory model.
+- `forge-core` does not serialize definitions or own run files.
+- CLI/TUI do not read or write internal run-state files.
+
+This means the TOML schema and the on-disk run format can evolve independently of the domain API. Any persistent format must be versioned and migrated explicitly. Secrets must be excluded or redacted before persistence.
+
+---
+
+## 10. Concurrency and blocking behavior
+
+The first version uses synchronous provider and application interfaces. This keeps the core easy to test and avoids introducing an async runtime before there is a real requirement.
+
+Long-running package, filesystem or installation workflows must not block TUI input/rendering. The TUI runs application work on a worker thread and receives events through a channel. CLI workflows may execute on the calling thread.
+
+Providers and executor state must be safe to use according to their declared ownership model. The first executor is sequential; this does not imply that different independent Forge runs may concurrently mutate the same pacman database or target root. System-level locks and pacman lock handling remain mandatory.
+
+---
+
+## 11. Cargo dependency audit
+
+The current manifests already express the intended workspace edges. The implementation should preserve them:
+
+| Crate | Workspace dependencies | Important local dependencies |
+|---|---|---|
+| `forge-domain` | — | `thiserror` |
+| `forge-components` | `forge-domain` | `serde`, `toml`, `thiserror` |
+| `forge-system` | `forge-domain` | `thiserror`, `tracing` |
+| `forge-executor` | `forge-domain`, `forge-system` | `thiserror`, `tracing`; add serialization dependency when persistent storage is implemented |
+| `forge-core` | `forge-domain`, `forge-components`, `forge-system`, `forge-executor` | `thiserror`, `tracing` |
+| `forge-cli` | `forge-core` | `clap`, `anyhow`, `tracing-subscriber` |
+| `forge-tui` | `forge-core` | `ratatui`, `crossterm` |
+
+Do not add dependencies merely to expose an interface. In particular, do not add an async runtime, database, privilege framework or plugin system during this boundary-definition step.
+
+---
+
+## 12. Implementation order and acceptance criteria
+
+Implement the contracts in dependency order, not by building the UI first:
+
+1. **`forge-domain`:** introduce IDs, target context, definition models, observed state, typed operations, plan and result types. Add invariant tests.
+2. **`forge-components`:** implement TOML DTOs, parsing, validation, conversion and immutable registry. Add valid/invalid fixtures.
+3. **`forge-system`:** implement read-only Setup inspection first, then target-safe file/package/service providers behind traits. Add fake providers and temporary-root tests.
+4. **`forge-executor`:** implement sequential typed dispatch, lifecycle, events, verification and an in-memory run store. Do not implement destructive storage operations.
+5. **`forge-core`:** implement definition validation, dependency resolution, read-only plan generation, plan approval and orchestration.
+6. **`forge-cli`:** connect `inspect`, `validate` and `plan` to core use cases.
+7. **`forge-tui`:** consume the same core API and display structured events.
+
+The interface milestone is complete when:
+
+- The allowed dependency graph is enforced by Cargo and has no cycles.
+- No canonical domain type is duplicated in another crate.
+- Definitions can be loaded and validated without system side effects.
+- A fake inspector can produce a deterministic Setup plan.
+- Approval fails when the plan fingerprint or target changes.
+- The executor cannot be called with raw TOML or an unapproved plan.
+- Fake providers can exercise execution, verification, failure and resume paths.
+- File operations can be tested using a temporary target root without touching the host.
+- CLI and TUI use the same core API and cannot call system providers directly.
+- The workspace passes `cargo fmt`, `cargo check`, `cargo test` and `cargo clippy`.
+
+---
+
+## 13. Explicitly deferred
+
+This contract does not silently settle the existing deferred architecture decisions. In particular, the following remain governed by `DECISIONS.md`:
+
+- Privilege elevation mechanism.
+- Exact persistent state/backup locations and retention.
+- Storage layouts, filesystem combinations and bootloader details.
+- Remote definition trust, signatures and downloads.
+- Definition pinning and automatic upgrade policy.
+- User-vs-system component schema details.
+- AUR support.
+
+When one of these capabilities is implemented, its additional interfaces must be specified and tested before enabling side effects.
