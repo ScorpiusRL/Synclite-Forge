@@ -15,7 +15,6 @@ default-members = ["crates/forge-cli", "crates/forge-tui"]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
-license = "UNLICENSED"
 repository = "https://github.com/ScorpiusRL/Synclite-Forge"
 
 [workspace.dependencies]
