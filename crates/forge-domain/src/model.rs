@@ -507,9 +507,9 @@ fn validate_plan(plan: &InstallationPlan) -> Result<(), DomainError> {
             "plan mode must match its target context".into(),
         ));
     }
-    let mut ids = std::collections::BTreeSet::new();
-    for operation in &plan.operations {
-        if !ids.insert(operation.id.clone()) {
+    let mut indices = std::collections::BTreeMap::new();
+    for (index, operation) in plan.operations.iter().enumerate() {
+        if indices.insert(operation.id.clone(), index).is_some() {
             return Err(DomainError::DuplicateOperationId(operation.id.to_string()));
         }
         if operation.summary.trim().is_empty() {
@@ -533,9 +533,9 @@ fn validate_plan(plan: &InstallationPlan) -> Result<(), DomainError> {
             ));
         }
     }
-    for operation in &plan.operations {
+    for (index, operation) in plan.operations.iter().enumerate() {
         for dependency in &operation.depends_on {
-            if !ids.contains(dependency) || dependency == &operation.id {
+            if indices.get(dependency).is_none_or(|dependency_index| *dependency_index >= index) {
                 return Err(DomainError::InvalidOperationDependency {
                     operation: operation.id.to_string(),
                     dependency: dependency.to_string(),
@@ -641,12 +641,14 @@ mod tests {
     fn setup_plan_cannot_target_live_environment_or_block_device() {
         let mut plan = test_plan();
         plan.operations[0].target = OperationTarget::LiveEnvironment;
+        plan.fingerprint = PlanFingerprint::calculate(&plan);
         assert!(ApprovedPlan::new(
             plan.clone(),
             UserApproval::confirm(plan.fingerprint.clone())
         ).is_err());
 
         plan.operations[0].target = OperationTarget::BlockDevice("/dev/sda".into());
+        plan.fingerprint = PlanFingerprint::calculate(&plan);
         assert!(ApprovedPlan::new(
             plan.clone(),
             UserApproval::confirm(plan.fingerprint.clone())
