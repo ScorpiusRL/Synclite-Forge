@@ -348,7 +348,7 @@ pub struct PlanFingerprint(String);
 
 impl PlanFingerprint {
     /// Construct from a lowercase or uppercase hexadecimal SHA-256 digest.
-    /// Digest calculation and canonical plan encoding belong to forge-core.
+    /// This canonical encoding is part of the domain approval contract.
     pub fn from_sha256_hex(value: impl Into<String>) -> Result<Self, DomainError> {
         let value = value.into();
         if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
