@@ -373,7 +373,12 @@ impl PlanFingerprint {
             ExecutionMode::FullInstall => "full-install",
         });
         hash_field(&mut hash, &plan.target.target_root.to_string_lossy());
-        hash_optional(&mut hash, plan.target.live_root.as_ref().map(|p| p.to_string_lossy().as_ref()));
+        if let Some(live_root) = &plan.target.live_root {
+            hash_field(&mut hash, "some-live-root");
+            hash_field(&mut hash, &live_root.to_string_lossy());
+        } else {
+            hash_field(&mut hash, "no-live-root");
+        }
         if let Some(user) = &plan.target.user {
             hash_field(&mut hash, "user");
             hash_field(&mut hash, user.name());
@@ -572,7 +577,7 @@ mod tests {
 
     fn test_plan() -> InstallationPlan {
         let target = TargetContext::setup("/mnt/test", None).expect("valid target");
-        InstallationPlan {
+        let mut plan = InstallationPlan {
             id: PlanId::new("plan-1").expect("valid id"),
             mode: ExecutionMode::Setup,
             target,
@@ -593,7 +598,9 @@ mod tests {
             warnings: vec![],
             assumptions: vec![],
             fingerprint: PlanFingerprint::from_sha256_hex("a".repeat(64)).expect("valid hash"),
-        }
+        };
+        plan.fingerprint = PlanFingerprint::calculate(&plan);
+        plan
     }
 
     #[test]
@@ -662,5 +669,37 @@ mod tests {
     fn fingerprint_requires_sha256_hex() {
         assert!(PlanFingerprint::from_sha256_hex("abc").is_err());
         assert!(PlanFingerprint::from_sha256_hex("g".repeat(64)).is_err());
+    }
+}
+
+
+#[cfg(test)]
+mod fingerprint_integrity_tests {
+    use super::*;
+
+    #[test]
+    fn changing_approval_relevant_plan_data_invalidates_approval() {
+        let target = TargetContext::setup("/mnt/test", None).expect("valid target");
+        let mut plan = InstallationPlan {
+            id: PlanId::new("integrity-plan").expect("valid id"),
+            mode: ExecutionMode::Setup,
+            target,
+            selected_profiles: vec![],
+            selected_components: vec![],
+            operations: vec![],
+            warnings: vec![],
+            assumptions: vec![],
+            fingerprint: PlanFingerprint::from_sha256_hex("0".repeat(64)).expect("valid hash"),
+        };
+        plan.fingerprint = PlanFingerprint::calculate(&plan);
+        let approval = UserApproval::confirm(plan.fingerprint.clone());
+        plan.warnings.push(PlanWarning {
+            code: "new-warning".into(),
+            message: "Plan changed after approval".into(),
+        });
+        assert_eq!(
+            ApprovedPlan::new(plan, approval),
+            Err(DomainError::ApprovalDoesNotMatchPlan)
+        );
     }
 }
