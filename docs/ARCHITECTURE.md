@@ -812,7 +812,7 @@ Exact command invocation and target-root handling must be encapsulated in tested
 The binding decision register is [DECISIONS.md](DECISIONS.md). This section is a technical summary; update both documents when a deferred item is resolved. Resolve these before implementing the relevant phase; do not silently decide them through defaults.
 
 1. Exact privilege boundary: sudo subprocess, dedicated helper or polkit.
-2. Whether the first Full Install supports only UEFI.
+2. Exact supported filesystem and bootloader combinations for the initial x86_64 + UEFI target.
 3. Initial filesystem and bootloader combinations.
 4. Whether Btrfs subvolume layouts are included in the first storage preset.
 5. Whether configuration sources are bundled in the ISO, downloaded at runtime or selected by the user.
