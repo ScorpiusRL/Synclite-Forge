@@ -1,0 +1,44 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/forge-domain",
+    "crates/forge-components",
+    "crates/forge-system",
+    "crates/forge-executor",
+    "crates/forge-core",
+    "crates/forge-cli",
+    "crates/forge-tui",
+]
+default-members = ["crates/forge-cli", "crates/forge-tui"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "UNLICENSED"
+repository = "https://github.com/ScorpiusRL/Synclite-Forge"
+
+[workspace.dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+crossterm = "0.28"
+ratatui = "0.29"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+forge-domain = { path = "crates/forge-domain" }
+forge-components = { path = "crates/forge-components" }
+forge-system = { path = "crates/forge-system" }
+forge-executor = { path = "crates/forge-executor" }
+forge-core = { path = "crates/forge-core" }
+forge-tui = { path = "crates/forge-tui" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
