@@ -6,14 +6,14 @@ Synclite Forge is a modular installer and configuration manager for **Arch Linux
 
 ## Project status
 
-**Planning / architecture stage.** This repository is being established before implementation. The features below are design goals, not claims about existing functionality.
+**Foundation initialized.** The Rust workspace, crate boundaries, CLI bootstrap and architecture decision register are now present. System inspection, profile parsing, planning, execution, TUI screens and installation workflows are still planned and are not implemented yet.
 
 ## Two operating modes
 
 - **Full Install:** boot a Forge Live USB, prepare a target disk, install base Arch Linux, configure the target system and apply a selected profile.
 - **Setup:** inspect and configure an already installed Arch Linux system without reinstalling it.
 
-Both modes use one shared Rust core and the same component definitions. The first interface is a terminal UI (TUI), with a CLI planned for automation and advanced use.
+Both modes use one shared Rust core and the same component definitions. The first interactive interface is a terminal UI (TUI). A CLI is included as the development, diagnostic and automation entry point.
 
 ## Goals
 
@@ -53,7 +53,7 @@ Both modes use one shared Rust core and the same component definitions. The firs
 
 The core owns planning and orchestration. System-specific operations are isolated behind providers and typed operations. The TUI collects choices and displays progress; it does not perform privileged changes itself.
 
-See **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** for the detailed architecture, data model, component format, execution lifecycle, security model, testing strategy and roadmap.
+Read the project documents in this order: [Architecture](docs/ARCHITECTURE.md), [Accepted decisions](docs/DECISIONS.md), and [Rust workspace guide](docs/WORKSPACE.md). The decision register is binding; unresolved topics are explicitly listed there.
 
 ## Planned technology
 
@@ -73,7 +73,7 @@ See **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** for the detailed architectu
 
 AUR support is not part of the initial trusted execution path; it requires a separate security and build-isolation design.
 
-## Planned repository layout
+## Repository layout
 
 ~~~text
 synclite-forge/
@@ -96,7 +96,7 @@ synclite-forge/
     └── ARCHITECTURE.md
 ~~~
 
-This is a target layout, not a claim that these files and crates already exist.
+The Rust workspace and crate skeleton exist. Profile/component data directories, ISO assets and integration tests will be added in later milestones.
 
 ## Planned workflow
 
