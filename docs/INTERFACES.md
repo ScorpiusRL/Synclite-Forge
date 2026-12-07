@@ -150,7 +150,7 @@ pub struct ApprovedPlan {
 
 Constructors for IDs and target contexts must validate inputs. Fields that could bypass invariants should not be freely mutable from other crates. Domain errors describe invalid values or impossible state transitions, not failures to run an OS command.
 
-The domain crate remains independent from TOML and terminal presentation. It should not expose manifest-specific DTOs.
+The domain crate remains independent from TOML and terminal presentation. It should not expose manifest-specific DTOs. It owns the versioned canonical SHA-256 fingerprint calculation for approval-relevant plan fields; ApprovedPlan recomputes and verifies that digest before accepting an approval.
 
 ### 4.2 `forge-components` — definition boundary
 
@@ -576,7 +576,7 @@ The current manifests already express the intended workspace edges. The implemen
 
 | Crate | Workspace dependencies | Important local dependencies |
 |---|---|---|
-| `forge-domain` | — | `thiserror` |
+| `forge-domain` | — | `thiserror`, `sha2` |
 | `forge-components` | `forge-domain` | `serde`, `toml`, `thiserror` |
 | `forge-system` | `forge-domain` | `thiserror`, `tracing` |
 | `forge-executor` | `forge-domain`, `forge-system` | `thiserror`, `tracing`; add serialization dependency when persistent storage is implemented |
