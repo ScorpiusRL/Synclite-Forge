@@ -1,11 +1,10 @@
 //! Stable domain types and rules shared by all Forge layers.
 //!
-//! This crate must remain independent from terminal UI, command execution,
-//! operating-system providers, and concrete infrastructure libraries.
+//! This crate intentionally has no dependency on terminal UI, TOML,
+//! serialization formats, command execution, or concrete operating-system APIs.
 
-/// Domain model namespace. Types will be introduced here as their invariants
-/// are designed and covered by tests.
+pub mod error;
 pub mod model;
 
-/// Domain-level errors and validation failures.
-pub mod error;
+pub use error::DomainError;
+pub use model::*;
