@@ -308,12 +308,9 @@ Presets must declare exact partition and formatting behavior. They are reviewed 
 ~~~toml
 schema_version = 1
 
-[profile]
 id = "synclite-laptop"
 name = "Synclite Laptop"
 description = "Personal laptop environment"
-
-[selection]
 components = [
   "base",
   "hyprland",
@@ -327,55 +324,43 @@ components = [
   "tlp",
   "docker"
 ]
-
-[options]
-development_tools = true
-optional_applications = false
 ~~~
 
-This is an illustrative draft. The final schema must be versioned and validated strictly.
+This is the implemented schema version 1. `forge-components` validates it strictly; only `schema_version = 1` is accepted.
 
 ### 6.5 Example component manifest
 
 ~~~toml
 schema_version = 1
 
-[component]
 id = "hyprland"
 name = "Hyprland"
 description = "Wayland compositor and desktop environment"
+dependencies = ["base-wayland"]
+conflicts = []
 
-[compatibility]
-architectures = ["x86_64"]
-operating_systems = ["arch"]
-
-[dependencies]
-components = ["base-wayland"]
-
-[packages]
-required = [
+[desired_state]
+packages = [
   "hyprland",
   "xdg-desktop-portal-hyprland"
 ]
 
-[[files]]
+[[desired_state.files]]
 source = "files/hypr"
-target = ".config/hypr"
-strategy = "backup-and-copy"
+destination = ".config/hypr"
 
-[services]
-enable = []
-
-[verification]
-packages = ["hyprland"]
+[[desired_state.services]]
+name = "sddm.service"
+enabled = true
 ~~~
 
-The manifest must not support arbitrary shell snippets in the initial schema. If custom actions become necessary, use typed operations or separately maintained, trusted scripts with explicit review and integrity checks.
+The manifest must not support arbitrary shell snippets in the initial schema. If custom actions become necessary, use typed operations or separately maintained, trusted scripts with explicit review and integrity checks. Fields the domain cannot represent yet (platform compatibility, deployment strategy, verification checks, reboot requirements) are not part of schema version 1.
 
 ### 6.6 Schema evolution
 
-- Every profile and component has schema_version.
-- Unknown required fields cause validation errors rather than being silently ignored.
+- Every profile, component and preset document declares `schema_version`.
+- Unknown fields cause validation errors rather than being silently ignored.
+- Unsupported schema versions are rejected instead of being interpreted with current rules.
 - Migrations are explicit and testable.
 - Component IDs are stable machine identifiers; display names may change.
 - Version constraints and compatibility rules must be defined before automatic upgrades are introduced.

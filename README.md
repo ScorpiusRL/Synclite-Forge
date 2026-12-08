@@ -6,7 +6,7 @@ Synclite Forge is a modular installer and configuration manager for **Arch Linux
 
 ## Project status
 
-**Foundation initialized.** The Rust workspace, crate boundaries, CLI bootstrap and architecture decision register are now present. System inspection, profile parsing, planning, execution, TUI screens and installation workflows are still planned and are not implemented yet.
+**Foundation in progress.** The Rust workspace, crate boundaries, architecture decision register, the canonical domain model and the declarative definition loader are present. Versioned TOML profiles, components and presets load into a validated registry. System inspection, planning, execution, TUI screens and installation workflows are still planned and are not implemented yet.
 
 ## Two operating modes
 
@@ -96,7 +96,7 @@ synclite-forge/
     └── ARCHITECTURE.md
 ~~~
 
-The Rust workspace and crate skeleton exist. Profile/component data directories, ISO assets and integration tests will be added in later milestones.
+The Rust workspace and crate skeleton exist. `profiles/`, `components/` and `presets/` hold minimal schema-version-1 examples that the loader tests load. ISO assets and integration tests for installation workflows will be added in later milestones.
 
 ## Planned workflow
 
@@ -139,7 +139,7 @@ The Rust workspace and crate skeleton exist. Profile/component data directories,
 
 Profiles describe a desired software environment. Components are reusable units such as Hyprland, Quickshell, Fish, Kitty, SwayNC, fonts, themes, development tools and services.
 
-Storage presets are separate from software profiles. The same component definitions should work in Full Install and Setup. Component manifests will be declarative TOML and will not permit arbitrary embedded shell execution in the initial design.
+Storage presets are separate from software profiles. The same component definitions should work in Full Install and Setup. Component manifests are declarative TOML with a strictly validated schema version and reject unknown fields; they cannot embed shell execution.
 
 ## Roadmap
 
