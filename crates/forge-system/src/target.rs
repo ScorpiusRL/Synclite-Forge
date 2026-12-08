@@ -136,7 +136,7 @@ mod tests {
     fn resolves_missing_target_home_inside_target_root() {
         let root = temp_root("home");
         let user = TargetUser::new("tester", "/home/tester").expect("user");
-        let context = TargetContext::setup(&root, Some(user)).expect("context");
+        let context = TargetContext::setup(root.clone(), Some(user)).expect("context");
         let target = ResolvedTarget::from_context(&context, TargetArea::Home).expect("home target");
         assert_eq!(target.resolve(".config").expect("home path"), root.join("home/tester/.config"));
         let _ = fs::remove_dir_all(root);
