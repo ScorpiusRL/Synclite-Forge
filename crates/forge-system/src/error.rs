@@ -14,6 +14,8 @@ pub enum SystemError {
     InvalidTarget { path: PathBuf, reason: String },
     #[error("managed path {path:?} escapes target root {root:?}")]
     PathEscape { path: PathBuf, root: PathBuf },
+    #[error("managed path contains an unresolved symlink that cannot be contained: {path:?}")]
+    UnresolvedSymlink { path: PathBuf },
     #[error("managed path must be relative and contain no '.' or '..' components: {0:?}")]
     InvalidManagedPath(PathBuf),
     #[error("operation target {0} cannot be resolved as a filesystem root")]

@@ -72,7 +72,9 @@ impl ResolvedTarget {
     /// Resolve a relative path and reject existing symlinks that escape root.
     /// The original path is retained after its canonical destination is checked,
     /// so callers can distinguish an in-root symlink from its target.
-    /// Missing suffixes are retained after canonicalizing their nearest existing ancestor.
+    /// Missing suffixes are retained after canonicalizing their nearest existing
+    /// ancestor. An ancestor that is a symlink which cannot be resolved is
+    /// rejected: its destination cannot be proven to stay inside the root.
     pub fn resolve(&self, relative: impl AsRef<Path>) -> Result<PathBuf, SystemError> {
         let relative = relative.as_ref();
         validate_relative(relative)?;
@@ -97,13 +99,40 @@ impl ResolvedTarget {
                             return Ok(candidate);
                         }
                         Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
-                            let name = ancestor.file_name().ok_or_else(|| {
-                                SystemError::io("resolve managed path", &candidate, source)
-                            })?;
-                            missing.push(name.to_os_string());
-                            ancestor = ancestor.parent().ok_or_else(|| {
-                                SystemError::InvalidManagedPath(relative.to_path_buf())
-                            })?;
+                            match fs::symlink_metadata(ancestor) {
+                                Ok(metadata) if metadata.file_type().is_symlink() => {
+                                    return Err(SystemError::UnresolvedSymlink {
+                                        path: ancestor.to_path_buf(),
+                                    });
+                                }
+                                Ok(_) => {
+                                    // The path exists but canonicalization failed;
+                                    // reporting it as missing would skip containment.
+                                    return Err(SystemError::io(
+                                        "canonicalize managed path ancestor",
+                                        ancestor,
+                                        source,
+                                    ));
+                                }
+                                Err(metadata_error)
+                                    if metadata_error.kind() == std::io::ErrorKind::NotFound =>
+                                {
+                                    let name = ancestor.file_name().ok_or_else(|| {
+                                        SystemError::io("resolve managed path", &candidate, source)
+                                    })?;
+                                    missing.push(name.to_os_string());
+                                    ancestor = ancestor.parent().ok_or_else(|| {
+                                        SystemError::InvalidManagedPath(relative.to_path_buf())
+                                    })?;
+                                }
+                                Err(metadata_error) => {
+                                    return Err(SystemError::io(
+                                        "inspect managed path ancestor",
+                                        ancestor,
+                                        metadata_error,
+                                    ));
+                                }
+                            }
                         }
                         Err(source) => {
                             return Err(SystemError::io(
@@ -178,16 +207,47 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
     #[test]
-    fn rejects_absolute_and_parent_paths() {
+    fn rejects_absolute_parent_and_empty_paths() {
         let root = temp_root("reject");
         let target = ResolvedTarget::new(&root).expect("resolve root");
-        assert!(matches!(target.resolve("../outside"), Err(SystemError::InvalidManagedPath(_))));
-        assert!(matches!(target.resolve("/etc/passwd"), Err(SystemError::InvalidManagedPath(_))));
+        for path in ["", ".", "./file", "../outside", "a/../b", "a/..", "/etc/passwd"] {
+            assert!(
+                matches!(target.resolve(path), Err(SystemError::InvalidManagedPath(_))),
+                "path {path:?} must be rejected"
+            );
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+    #[test]
+    fn live_area_requires_full_install_roots() {
+        let root = temp_root("live-target");
+        let live = temp_root("live-environment");
+        let setup = TargetContext::setup(root.clone(), None).expect("setup context");
+        assert!(matches!(
+            ResolvedTarget::from_context(&setup, TargetArea::Live),
+            Err(SystemError::InvalidTarget { .. })
+        ));
+        let full = TargetContext::full_install(root.clone(), live.clone(), None)
+            .expect("full install context");
+        let resolved = ResolvedTarget::from_context(&full, TargetArea::Live).expect("live root");
+        assert_eq!(resolved.root(), fs::canonicalize(&live).expect("canonical live root"));
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(live);
+    }
+    #[test]
+    fn home_area_requires_a_target_user() {
+        let root = temp_root("home-without-user");
+        let context = TargetContext::setup(root.clone(), None).expect("setup context");
+        let error = ResolvedTarget::from_context(&context, TargetArea::Home)
+            .expect_err("home area must require a user");
+        assert!(
+            matches!(error, SystemError::InvalidTarget { reason, .. } if reason.contains("user"))
+        );
         let _ = fs::remove_dir_all(root);
     }
     #[cfg(unix)]
     #[test]
-    fn rejects_symlink_escape() {
+    fn rejects_directory_symlink_escape() {
         use std::os::unix::fs::symlink;
         let root = temp_root("link-root");
         let outside = temp_root("link-outside");
@@ -195,6 +255,87 @@ mod tests {
         symlink(&outside, root.join("escape")).expect("symlink");
         let target = ResolvedTarget::new(&root).expect("resolve root");
         assert!(matches!(target.resolve("escape/secret"), Err(SystemError::PathEscape { .. })));
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(outside);
+    }
+    #[cfg(unix)]
+    #[test]
+    fn rejects_file_symlink_escape() {
+        use std::os::unix::fs::symlink;
+        let root = temp_root("file-link-root");
+        let outside = temp_root("file-link-outside");
+        fs::write(outside.join("secret"), "no").expect("fixture");
+        symlink(outside.join("secret"), root.join("secret-link")).expect("symlink");
+        let target = ResolvedTarget::new(&root).expect("resolve root");
+        assert!(matches!(target.resolve("secret-link"), Err(SystemError::PathEscape { .. })));
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(outside);
+    }
+    #[cfg(unix)]
+    #[test]
+    fn rejects_nested_symlink_escape() {
+        use std::os::unix::fs::symlink;
+        let root = temp_root("nested-link-root");
+        let outside = temp_root("nested-link-outside");
+        fs::create_dir_all(root.join("links")).expect("links directory");
+        fs::write(outside.join("secret"), "no").expect("fixture");
+        symlink(&outside, root.join("links/target")).expect("outside link");
+        symlink("links/target", root.join("nested")).expect("nested link");
+        let target = ResolvedTarget::new(&root).expect("resolve root");
+        assert!(matches!(target.resolve("nested/secret"), Err(SystemError::PathEscape { .. })));
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(outside);
+    }
+    #[cfg(unix)]
+    #[test]
+    fn rejects_unresolved_symlink_targets() {
+        use std::os::unix::fs::symlink;
+        let root = temp_root("dangling-link-root");
+        let outside = temp_root("dangling-link-outside");
+        symlink(outside.join("missing"), root.join("dangling")).expect("dangling link");
+        symlink(root.join("future"), root.join("inside-dangling")).expect("inside dangling link");
+        let target = ResolvedTarget::new(&root).expect("resolve root");
+        assert!(matches!(target.resolve("dangling"), Err(SystemError::UnresolvedSymlink { .. })));
+        assert!(matches!(
+            target.resolve("dangling/child"),
+            Err(SystemError::UnresolvedSymlink { .. })
+        ));
+        assert!(matches!(
+            target.resolve("inside-dangling"),
+            Err(SystemError::UnresolvedSymlink { .. })
+        ));
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(outside);
+    }
+    #[cfg(unix)]
+    #[test]
+    fn allows_symlinks_that_stay_inside_root() {
+        use std::os::unix::fs::symlink;
+        let root = temp_root("inside-link-root");
+        fs::create_dir_all(root.join("real")).expect("real directory");
+        fs::write(root.join("real/file"), "content").expect("fixture");
+        symlink("real", root.join("directory-alias")).expect("inside directory link");
+        symlink("real/file", root.join("file-alias")).expect("inside file link");
+        let target = ResolvedTarget::new(&root).expect("resolve root");
+        assert_eq!(target.resolve("file-alias").expect("inside link"), root.join("file-alias"));
+        assert_eq!(
+            target.resolve("directory-alias/missing-suffix").expect("missing suffix"),
+            root.join("directory-alias/missing-suffix")
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+    #[cfg(unix)]
+    #[test]
+    fn rejects_target_home_symlink_escape() {
+        use std::os::unix::fs::symlink;
+        let root = temp_root("home-link-root");
+        let outside = temp_root("home-link-outside");
+        fs::create_dir_all(root.join("home")).expect("home directory");
+        symlink(&outside, root.join("home/tester")).expect("home symlink");
+        let user = TargetUser::new("tester", "/home/tester").expect("user");
+        let context = TargetContext::setup(root.clone(), Some(user)).expect("context");
+        let target = ResolvedTarget::from_context(&context, TargetArea::Home).expect("home target");
+        assert!(matches!(target.resolve(".config"), Err(SystemError::PathEscape { .. })));
         let _ = fs::remove_dir_all(root);
         let _ = fs::remove_dir_all(outside);
     }
