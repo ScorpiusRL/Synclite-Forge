@@ -8,7 +8,7 @@ This document turns the responsibilities in [WORKSPACE.md](WORKSPACE.md) into im
 
 The signatures below are interface sketches: names and minor field details may be refined while implementing a crate, but ownership, dependency direction, side-effect boundaries and safety guarantees are normative. A change to those guarantees requires an architecture decision update.
 
-This document describes the intended contract, not implemented functionality.
+This document defines the normative contract and records which parts are implemented. The implementation status below is updated alongside each crate milestone.
 
 ---
 
@@ -487,6 +487,32 @@ impl ForgeApplication {
 ```
 
 The exact method signatures may be split into smaller service types if implementation demonstrates a real test or ownership benefit. The guarantee remains that the frontends receive one application-level API and do not reach around it to call providers.
+
+**Implemented Setup planning surface (initial)**
+
+The first forge-core planning API is intentionally narrower than the complete application sketch above:
+
+```rust
+pub struct SetupPlanRequest {
+    pub plan_id: PlanId,
+    pub target: TargetContext,
+    pub profiles: Vec<ProfileId>,
+}
+
+let planner = SetupPlanner::new(inspector);
+let plan = planner.plan(&registry, request)?;
+```
+
+- Only ExecutionMode::Setup is accepted; Full Install requests fail before inspection.
+- Selected profiles are validated, sorted and expanded through transitive component dependencies. Dependencies are ordered deterministically; cycles and selected-component conflicts are rejected.
+- Operations are emitted in component topological order. Package and service operations are grouped per component, so every operation of a prerequisite component precedes operations of dependent components. Each operation lists the operations of its transitive prerequisites in `depends_on`; a service operation also depends on the package operation of its own component.
+- Generated operation identifiers are derived from deterministic topological positions, so they stay within the domain identifier limit even when a component identifier is already 128 characters.
+- Desired packages and service enablement are compared with read-only observations from SystemInspector. Only known differences become typed operations. Unknown or missing observations produce warnings rather than being treated as an absent package or disabled service.
+- Desired file entries are reported as deferred. The current schema does not declare an explicit file target scope, and the planner does not yet have content comparison; it therefore generates no file deployment operation.
+- The resulting InstallationPlan is structurally validated and receives its canonical domain fingerprint. The workflow does not execute operations or create approval.
+- Package and service operations are classified as moderate-risk, elevated operations targeting TargetSystem. This is a plan description only; no privileged adapter is available in this milestone.
+
+This is a first planning foundation, not a complete Setup workflow. Application-level inspection/validation services, explicit user approval orchestration, file planning and executor integration remain future work.
 
 `create_plan` is read-only. `approve_plan` checks that the approval refers to the exact plan fingerprint. A changed target, selected definition, operation list or relevant plan input invalidates approval. Destructive storage operations also require a distinct confirmation naming the exact device and summarizing the actions; a generic "yes" is insufficient.
 
