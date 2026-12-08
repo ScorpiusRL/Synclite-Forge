@@ -5,13 +5,22 @@ use crate::error::SystemError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetArea { System, Home, Live }
+
+/// Canonical target root plus an optional in-root prefix (for a target user's home).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedTarget { root: PathBuf }
+pub struct ResolvedTarget { root: PathBuf, prefix: PathBuf }
 
 impl ResolvedTarget {
     pub fn from_context(context: &TargetContext, area: TargetArea) -> Result<Self, SystemError> {
-        let requested = match area {
-            TargetArea::System => context.target_root().to_path_buf(),
+        match area {
+            TargetArea::System => Self::new(context.target_root()),
+            TargetArea::Live => {
+                let root = context.live_root().ok_or_else(|| SystemError::InvalidTarget {
+                    path: context.target_root().to_path_buf(),
+                    reason: "Live environment is available only in Full Install".into(),
+                })?;
+                Self::new(root)
+            }
             TargetArea::Home => {
                 let user = context.user().ok_or_else(|| SystemError::InvalidTarget {
                     path: context.target_root().to_path_buf(),
@@ -20,14 +29,12 @@ impl ResolvedTarget {
                 let relative = user.home().strip_prefix("/").map_err(|_| SystemError::InvalidTarget {
                     path: user.home().to_path_buf(), reason: "target home must be absolute".into(),
                 })?;
-                context.target_root().join(relative)
+                let mut target = Self::new(context.target_root())?;
+                validate_relative(relative)?;
+                target.prefix = relative.to_path_buf();
+                Ok(target)
             }
-            TargetArea::Live => context.live_root().ok_or_else(|| SystemError::InvalidTarget {
-                path: context.target_root().to_path_buf(),
-                reason: "Live environment is available only in Full Install".into(),
-            })?.to_path_buf(),
-        };
-        Self::new(requested)
+        }
     }
 
     pub fn new(root: impl AsRef<Path>) -> Result<Self, SystemError> {
@@ -39,9 +46,10 @@ impl ResolvedTarget {
         if !metadata.is_dir() {
             return Err(SystemError::InvalidTarget { path: canonical, reason: "target root is not a directory".into() });
         }
-        Ok(Self { root: canonical })
+        Ok(Self { root: canonical, prefix: PathBuf::new() })
     }
 
+    /// The canonical containment root, not the optional home subdirectory.
     pub fn root(&self) -> &Path { &self.root }
 
     /// Resolve a relative path and reject existing symlinks that escape root.
@@ -51,7 +59,7 @@ impl ResolvedTarget {
     pub fn resolve(&self, relative: impl AsRef<Path>) -> Result<PathBuf, SystemError> {
         let relative = relative.as_ref();
         validate_relative(relative)?;
-        let candidate = self.root.join(relative);
+        let candidate = self.root.join(&self.prefix).join(relative);
         match fs::canonicalize(&candidate) {
             Ok(canonical) => {
                 ensure_contained(&self.root, &canonical)?;
@@ -103,8 +111,10 @@ fn ensure_contained(root: &Path, candidate: &Path) -> Result<(), SystemError> {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+    use forge_domain::{TargetUser, TargetContext};
     use std::{fs, path::PathBuf};
     fn temp_root(label: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!("synclite-forge-system-{label}-{}", std::process::id()));
@@ -120,6 +130,15 @@ mod tests {
         let target = ResolvedTarget::new(&root).expect("resolve root");
         assert_eq!(target.resolve("etc/os-release").expect("existing"), root.join("etc/os-release"));
         assert_eq!(target.resolve("home/test/.config").expect("missing"), root.join("home/test/.config"));
+        let _ = fs::remove_dir_all(root);
+    }
+    #[test]
+    fn resolves_missing_target_home_inside_target_root() {
+        let root = temp_root("home");
+        let user = TargetUser::new("tester", "/home/tester").expect("user");
+        let context = TargetContext::setup(&root, Some(user)).expect("context");
+        let target = ResolvedTarget::from_context(&context, TargetArea::Home).expect("home target");
+        assert_eq!(target.resolve(".config").expect("home path"), root.join("home/tester/.config"));
         let _ = fs::remove_dir_all(root);
     }
     #[test]
