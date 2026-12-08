@@ -51,8 +51,12 @@ impl PackageProvider for ArchPackageDbProvider {
         let mut installed = std::collections::BTreeMap::new();
         for package_dir in package_dirs {
             let desc_path = package_dir.join("desc");
-            let contents = fs::read_to_string(&desc_path)
-                .map_err(|source| SystemError::io("read pacman package metadata", &desc_path, source))?;
+            let relative_desc = desc_path.strip_prefix(target.root()).map_err(|_| {
+                SystemError::PathEscape { path: desc_path.clone(), root: target.root().to_path_buf() }
+            })?;
+            let safe_desc_path = target.resolve(relative_desc)?;
+            let contents = fs::read_to_string(&safe_desc_path)
+                .map_err(|source| SystemError::io("read pacman package metadata", &safe_desc_path, source))?;
             let (name, version) = parse_pacman_desc(&desc_path, &contents)?;
             installed.insert(name, version);
         }
@@ -124,7 +128,7 @@ impl ServiceProvider for SystemdServiceProvider {
     }
 }
 fn systemctl_query(action: &'static str, service: &str) -> Result<Option<bool>, SystemError> {
-    let status = Command::new("systemctl").arg(action).arg("--quiet").arg(service).status()
+    let status = Command::new("/usr/bin/systemctl").arg(action).arg("--quiet").arg(service).status()
         .map_err(|source| SystemError::io("execute systemctl", "systemctl", source))?;
     match (action, status.code()) {
         (_, Some(0)) => Ok(Some(true)),
