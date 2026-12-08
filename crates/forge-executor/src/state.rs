@@ -61,6 +61,19 @@ impl ExecutionSession {
         if self.is_complete() {
             return Err(ExecutionError::RunAlreadyCompleted(self.run_id.clone()));
         }
+        if let Some(blocker) = self.results.iter().find(|result| {
+            matches!(
+                result.status,
+                OperationStatus::Failed
+                    | OperationStatus::RequiresReboot
+                    | OperationStatus::NeedsUserAction
+            )
+        }) {
+            return Err(ExecutionError::RunBlocked {
+                operation: blocker.operation_id.to_string(),
+                status: blocker.status,
+            });
+        }
         let index = self.index_of(operation_id)?;
         let current = self.results[index].status;
         if current != OperationStatus::Pending {
