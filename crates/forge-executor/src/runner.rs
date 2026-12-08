@@ -24,15 +24,22 @@ impl<S: RunStore> ExecutionRunner<S> {
         plan: &ApprovedPlan,
         run_id: RunId,
         store: S,
-    ) -> Result<(Self, ExecutionEvent), ExecutionError> {
+    ) -> Result<(Self, Vec<ExecutionEvent>), ExecutionError> {
         let session = ExecutionSession::new(plan, run_id);
         store.create(&session.report())?;
-        let event = ExecutionEvent {
+        let mut events = vec![ExecutionEvent {
             run_id: session.run_id().clone(),
             operation_id: None,
             kind: ExecutionEventKind::RunStarted,
-        };
-        Ok((Self { session, store }, event))
+        }];
+        if session.report().completed {
+            events.push(ExecutionEvent {
+                run_id: session.run_id().clone(),
+                operation_id: None,
+                kind: ExecutionEventKind::RunFinished { completed: true },
+            });
+        }
+        Ok((Self { session, store }, events))
     }
 
     pub fn start(
