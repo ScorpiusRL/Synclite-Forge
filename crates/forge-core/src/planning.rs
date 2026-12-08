@@ -433,8 +433,8 @@ mod tests {
             packages: vec![
                 PackageObservation {
                     name: PackageName::new("git").expect("package"),
-                    installed: true,
-                    version: Some("2.0".into()),
+                    installed: false,
+                    version: None,
                 },
                 PackageObservation {
                     name: PackageName::new("vim").expect("package"),
@@ -454,13 +454,15 @@ mod tests {
         let second = planner.plan(&registry, request()).expect("same plan");
         assert_eq!(first, second);
         assert_eq!(first.selected_components.len(), 2);
-        assert_eq!(first.operations.len(), 2);
+        assert_eq!(first.operations.len(), 3);
+        assert_eq!(first.operations[0].component.as_ref().map(ComponentId::as_str), Some("base"));
+        assert_eq!(first.operations[1].component.as_ref().map(ComponentId::as_str), Some("editor"));
         assert!(matches!(
             &first.operations[0].kind,
             OperationKind::InstallPackages { .. }
         ));
         assert!(matches!(
-            &first.operations[1].kind,
+            &first.operations[2].kind,
             OperationKind::SetServiceEnabled { enabled: true, .. }
         ));
         assert_eq!(first.fingerprint, PlanFingerprint::calculate(&first));
@@ -542,6 +544,22 @@ mod tests {
         assert!(matches!(
             planner.plan(&registry, request()),
             Err(ApplicationError::DesiredStateConflict { .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_selected_component_conflicts() {
+        let root = temp_definitions();
+        fs::write(
+            root.join("components/editor.toml"),
+            "schema_version = 1\\nid = \\"editor\\"\\nname = \\"Editor\\"\\ndependencies = [\\"base\\"]\\nconflicts = [\\"base\\"]\\n",
+        )
+        .expect("replace component fixture");
+        let registry = DefinitionRegistry::load(&root).expect("registry");
+        let planner = SetupPlanner::new(FakeInspector::new(SystemSnapshot::default()));
+        assert!(matches!(
+            planner.plan(&registry, request()),
+            Err(ApplicationError::ComponentConflict { .. })
         ));
     }
 
