@@ -137,3 +137,26 @@ fn unknown_operations_are_rejected() {
         .expect_err("unknown operation");
     assert!(matches!(error, ExecutionError::OperationNotFound(_)));
 }
+
+#[test]
+fn empty_approved_plan_finishes_immediately() {
+    let mut plan = approved_plan().into_plan();
+    plan.operations.clear();
+    plan.recompute_fingerprint();
+    let approved = ApprovedPlan::new(
+        plan.clone(),
+        UserApproval::confirm(plan.fingerprint.clone()),
+    )
+    .expect("approved empty plan");
+    let (runner, events) = ExecutionRunner::new(
+        &approved,
+        RunId::new("run-empty").expect("valid run id"),
+        InMemoryRunStore::default(),
+    )
+    .expect("runner");
+    assert!(runner.report().completed);
+    assert!(matches!(
+        events.last().map(|event| &event.kind),
+        Some(ExecutionEventKind::RunFinished { completed: true })
+    ));
+}
