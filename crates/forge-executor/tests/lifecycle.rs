@@ -84,7 +84,7 @@ fn runner_requires_verification_and_persists_terminal_report() {
         InMemoryRunStore::default(),
     )
     .expect("runner");
-    assert_eq!(started.kind, ExecutionEventKind::RunStarted);
+    assert_eq!(started[0].kind, ExecutionEventKind::RunStarted);
 
     let install = OperationId::new("install-base").expect("valid id");
     runner.start(&install).expect("start install");
