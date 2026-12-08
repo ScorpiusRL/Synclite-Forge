@@ -119,23 +119,31 @@ fn parse_os_release(path: &Path, contents: &str) -> Result<OperatingSystemInfo, 
 }
 fn parse_os_release_value(raw: &str) -> Option<String> {
     let raw = raw.trim();
-    if raw.starts_with('"') {
-        let inner = raw.strip_prefix('"')?.strip_suffix('"')?;
+    if let Some(inner) = raw.strip_prefix('"') {
+        let inner = inner.strip_suffix('"')?;
         let mut result = String::with_capacity(inner.len());
-        let mut escaped = false;
-        for character in inner.chars() {
-            if escaped {
-                result.push(character);
-                escaped = false;
-            } else if character == '\\' {
-                escaped = true;
+        let mut characters = inner.chars();
+        while let Some(character) = characters.next() {
+            if character == '\\' {
+                match characters.next()? {
+                    '"' => result.push('"'),
+                    '\\' => result.push('\\'),
+                    '$' => result.push('$'),
+                    '`' => result.push('`'),
+                    // os-release defines only the escapes above; preserve
+                    // unknown sequences literally instead of dropping data.
+                    other => {
+                        result.push('\\');
+                        result.push(other);
+                    }
+                }
             } else {
                 result.push(character);
             }
         }
-        if escaped { None } else { Some(result) }
-    } else if raw.starts_with('\'') {
-        Some(raw.strip_prefix('\'')?.strip_suffix('\'')?.to_owned())
+        Some(result)
+    } else if let Some(inner) = raw.strip_prefix('\'') {
+        Some(inner.strip_suffix('\'')?.to_owned())
     } else if raw.chars().any(char::is_whitespace) {
         None
     } else {
@@ -167,5 +175,28 @@ mod tests {
     #[test]
     fn rejects_unclosed_quotes() {
         assert!(parse_os_release_value("\"Arch Linux").is_none());
+    }
+    #[test]
+    fn parses_quoted_values_and_preserves_unknown_escapes() {
+        assert_eq!(
+            parse_os_release_value("\"Arch \\\"Linux\\\"\"").as_deref(),
+            Some("Arch \"Linux\"")
+        );
+        assert_eq!(parse_os_release_value("\"a\\\\b\"").as_deref(), Some("a\\b"));
+        assert_eq!(parse_os_release_value("\"cost \\$5\"").as_deref(), Some("cost $5"));
+        assert_eq!(parse_os_release_value("\"keep \\n\"").as_deref(), Some("keep \\n"));
+        assert_eq!(parse_os_release_value("'arch linux'").as_deref(), Some("arch linux"));
+        assert_eq!(parse_os_release_value("unquoted").as_deref(), Some("unquoted"));
+        assert_eq!(parse_os_release_value("unquoted value"), None);
+    }
+    #[test]
+    fn ignores_comments_and_blank_lines() {
+        let info = parse_os_release(
+            Path::new("os-release"),
+            "# comment\n\nID=\"arch\"\nVERSION_ID='rolling'\n",
+        )
+        .expect("parse fixture");
+        assert_eq!(info.id.as_deref(), Some("arch"));
+        assert_eq!(info.version.as_deref(), Some("rolling"));
     }
 }
