@@ -36,6 +36,7 @@ No successful provider return may be treated as proof of the desired state; a ve
 - At most one operation may be Running in a session.
 - An operation can start only while Pending.
 - Every declared dependency must already be Succeeded; Skipped, Failed, RequiresReboot and NeedsUserAction do not satisfy dependencies.
+- Failed, RequiresReboot and NeedsUserAction pause the run; later operations cannot start until a recovery/resume policy exists.
 - A Succeeded result requires verification for the same operation ID.
 - Unknown operation IDs and invalid transitions are errors.
 - A run ID is created once and cannot overwrite an existing report; subsequent saves update only that run.
