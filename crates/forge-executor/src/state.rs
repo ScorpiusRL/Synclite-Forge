@@ -157,7 +157,7 @@ impl ExecutionSession {
 
     fn is_complete(&self) -> bool {
         self.results.iter().all(|result| {
-            !matches!(result.status, OperationStatus::Pending | OperationStatus::Running)
+            !matches!(result.status, OperationStatus::Pending | OperationStatus::Running | OperationStatus::NeedsUserAction)
         })
     }
 }
