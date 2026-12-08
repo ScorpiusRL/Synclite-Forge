@@ -104,6 +104,7 @@ where
         append_package_operations(
             &package_owners,
             &ordered_components,
+            registry,
             &snapshot,
             &mut operations,
             &mut warnings,
@@ -250,6 +251,7 @@ fn collect_desired_state(
 fn append_package_operations(
     owners: &PackageOwners,
     component_order: &[ComponentId],
+    registry: &DefinitionRegistry,
     snapshot: &SystemSnapshot,
     operations: &mut Vec<Operation>,
     warnings: &mut Vec<PlanWarning>,
@@ -277,6 +279,7 @@ fn append_package_operations(
         }
     }
 
+    let mut operation_ids = BTreeMap::new();
     for (index, component) in component_order.iter().enumerate() {
         let Some(packages) = by_component.remove(component) else {
             continue;
@@ -284,6 +287,15 @@ fn append_package_operations(
         // IDs are based on deterministic topological position, not the
         // component identifier length (which may already be 128 bytes).
         let id = OperationId::new(format!("install-{index}"))?;
+        let definition = registry
+            .component(component)
+            .ok_or_else(|| ApplicationError::UnknownComponent(component.to_string()))?;
+        let mut depends_on = definition
+            .dependencies
+            .iter()
+            .filter_map(|dependency| operation_ids.get(dependency).cloned())
+            .collect::<Vec<_>>();
+        depends_on.sort();
         let summary = format!(
             "Install {}",
             packages.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
@@ -296,8 +308,9 @@ fn append_package_operations(
             target: OperationTarget::TargetSystem,
             risk: OperationRisk::Moderate,
             privilege: PrivilegeRequirement::Elevated,
-            depends_on: Vec::new(),
+            depends_on,
         });
+        operation_ids.insert(component.clone(), id);
     }
     Ok(())
 }
@@ -456,6 +469,7 @@ mod tests {
         assert_eq!(first.operations.len(), 3);
         assert_eq!(first.operations[0].component.as_ref().map(ComponentId::as_str), Some("base"));
         assert_eq!(first.operations[1].component.as_ref().map(ComponentId::as_str), Some("editor"));
+        assert_eq!(first.operations[1].depends_on, vec![first.operations[0].id.clone()]);
         assert!(matches!(
             &first.operations[0].kind,
             OperationKind::InstallPackages { .. }
