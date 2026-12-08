@@ -16,6 +16,9 @@ impl InspectionScope {
     pub fn packages(names: Option<Vec<PackageName>>) -> Self {
         Self { operating_system: false, packages: names, services: Vec::new() }
     }
+    pub fn services(names: Vec<ServiceName>) -> Self {
+        Self { operating_system: false, packages: Some(Vec::new()), services: names }
+    }
     pub fn all() -> Self { Self { operating_system: true, packages: None, services: Vec::new() } }
 }
 pub trait SystemInspector: Send + Sync {
