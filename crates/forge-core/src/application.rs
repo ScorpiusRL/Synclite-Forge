@@ -21,10 +21,7 @@ where
     I: SystemInspector,
 {
     pub fn new(definitions: DefinitionRegistry, inspector: I) -> Self {
-        Self {
-            definitions,
-            setup_planner: SetupPlanner::new(inspector),
-        }
+        Self { definitions, setup_planner: SetupPlanner::new(inspector) }
     }
 
     /// Build a read-only Setup plan from the selected profile identifiers.
