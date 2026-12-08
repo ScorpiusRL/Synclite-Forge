@@ -61,6 +61,8 @@ impl SystemProviders {
         )
     }
 }
+const PACMAN_LOCAL_DB: &str = "var/lib/pacman/local";
+
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ArchPackageDbProvider;
 impl PackageProvider for ArchPackageDbProvider {
@@ -69,7 +71,7 @@ impl PackageProvider for ArchPackageDbProvider {
         target: &ResolvedTarget,
         requested: Option<&[PackageName]>,
     ) -> Result<Vec<PackageObservation>, SystemError> {
-        let db_path = target.resolve("var/lib/pacman/local")?;
+        let db_path = target.resolve(PACMAN_LOCAL_DB)?;
         let entries = fs::read_dir(&db_path)
             .map_err(|source| SystemError::io("read pacman local database", &db_path, source))?;
         let mut package_dirs = Vec::new();
@@ -81,23 +83,21 @@ impl PackageProvider for ArchPackageDbProvider {
                 SystemError::io("inspect pacman database entry", entry.path(), source)
             })?;
             if file_type.is_dir() {
-                package_dirs.push(entry.path());
+                package_dirs.push(entry.file_name());
             }
         }
         package_dirs.sort();
         let mut installed = std::collections::BTreeMap::new();
         for package_dir in package_dirs {
-            let desc_path = package_dir.join("desc");
-            let relative_desc =
-                desc_path.strip_prefix(target.root()).map_err(|_| SystemError::PathEscape {
-                    path: desc_path.clone(),
-                    root: target.root().to_path_buf(),
-                })?;
-            let safe_desc_path = target.resolve(relative_desc)?;
+            // Rebuild the path relative to the selected root instead of
+            // stripping it from a directory entry, so a target prefix (for
+            // example a home area) is never applied twice.
+            let relative_desc = Path::new(PACMAN_LOCAL_DB).join(&package_dir).join("desc");
+            let safe_desc_path = target.resolve(&relative_desc)?;
             let contents = fs::read_to_string(&safe_desc_path).map_err(|source| {
                 SystemError::io("read pacman package metadata", &safe_desc_path, source)
             })?;
-            let (name, version) = parse_pacman_desc(&desc_path, &contents)?;
+            let (name, version) = parse_pacman_desc(&safe_desc_path, &contents)?;
             installed.insert(name, version);
         }
         Ok(match requested {
@@ -186,6 +186,23 @@ impl FileProvider for LocalFileProvider {
         }
     }
 }
+const SYSTEMCTL_PATH: &str = "/usr/bin/systemctl";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SystemctlAction {
+    Enabled,
+    Active,
+}
+
+impl SystemctlAction {
+    fn argument(self) -> &'static str {
+        match self {
+            Self::Enabled => "is-enabled",
+            Self::Active => "is-active",
+        }
+    }
+}
+
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SystemdServiceProvider;
 impl ServiceProvider for SystemdServiceProvider {
@@ -197,24 +214,65 @@ impl ServiceProvider for SystemdServiceProvider {
         if target.root() != Path::new("/") {
             return Ok(ServiceObservation { name: service.clone(), enabled: None, active: None });
         }
-        let enabled = systemctl_query("is-enabled", service.as_str())?;
-        let active = systemctl_query("is-active", service.as_str())?;
+        let executable = Path::new(SYSTEMCTL_PATH);
+        let enabled = query_systemctl(executable, SystemctlAction::Enabled, service.as_str())?;
+        let active = query_systemctl(executable, SystemctlAction::Active, service.as_str())?;
         Ok(ServiceObservation { name: service.clone(), enabled, active })
     }
 }
-fn systemctl_query(action: &'static str, service: &str) -> Result<Option<bool>, SystemError> {
-    let status = Command::new("/usr/bin/systemctl")
-        .arg(action)
-        .arg("--quiet")
+
+fn query_systemctl(
+    executable: &Path,
+    action: SystemctlAction,
+    service: &str,
+) -> Result<Option<bool>, SystemError> {
+    let output = Command::new(executable)
+        .arg(action.argument())
         .arg(service)
-        .status()
-        .map_err(|source| SystemError::io("execute systemctl", "systemctl", source))?;
-    match (action, status.code()) {
-        (_, Some(0)) => Ok(Some(true)),
-        ("is-enabled", Some(1)) | ("is-active", Some(3)) => Ok(Some(false)),
-        (_, Some(_)) => Ok(None),
-        (_, None) => Err(SystemError::CommandFailed { program: "systemctl", status: None }),
+        .output()
+        .map_err(|source| systemctl_spawn_error(executable, source))?;
+    interpret_systemctl(action, output.status.code(), &String::from_utf8_lossy(&output.stdout))
+}
+
+fn systemctl_spawn_error(executable: &Path, source: std::io::Error) -> SystemError {
+    if source.kind() == std::io::ErrorKind::NotFound {
+        SystemError::Unavailable("systemctl")
+    } else {
+        SystemError::io("execute systemctl", executable, source)
     }
+}
+
+fn interpret_systemctl(
+    action: SystemctlAction,
+    code: Option<i32>,
+    stdout: &str,
+) -> Result<Option<bool>, SystemError> {
+    let Some(code) = code else {
+        return Err(SystemError::CommandFailed { program: "systemctl", status: None });
+    };
+    let state = stdout.trim();
+    Ok(match action {
+        // LSB exit codes: 0 means active/reloading, 3 means not running,
+        // 4 means the unit file was not found.
+        SystemctlAction::Active => match code {
+            0 => Some(true),
+            3 => Some(false),
+            _ => None,
+        },
+        // 0 means systemd considers the unit enabled (including static,
+        // alias, indirect and generated units). 4 means the unit file does
+        // not exist. 1 is ambiguous between a definite non-enabled state and
+        // a failed query, so only a recognised state becomes `false`.
+        SystemctlAction::Enabled => match code {
+            0 => Some(true),
+            1 if is_not_enabled_state(state) => Some(false),
+            _ => None,
+        },
+    })
+}
+
+fn is_not_enabled_state(state: &str) -> bool {
+    matches!(state, "disabled" | "masked" | "masked-runtime" | "linked" | "linked-runtime")
 }
 #[cfg(test)]
 #[allow(clippy::expect_used)]
@@ -236,5 +294,50 @@ mod tests {
             parse_pacman_desc(Path::new("fixture/desc"), "%NAME%\n--bad\n\n%VERSION%\n1-1\n")
                 .expect_err("invalid name");
         assert!(matches!(error, SystemError::InvalidData { field: "NAME", .. }));
+    }
+    #[test]
+    fn interprets_active_exit_codes_conservatively() {
+        let active = SystemctlAction::Active;
+        assert_eq!(interpret_systemctl(active, Some(0), "active\n").expect("query"), Some(true));
+        assert_eq!(interpret_systemctl(active, Some(0), "reloading\n").expect("query"), Some(true));
+        assert_eq!(interpret_systemctl(active, Some(3), "inactive\n").expect("query"), Some(false));
+        assert_eq!(interpret_systemctl(active, Some(3), "failed\n").expect("query"), Some(false));
+        // Unit not found (LSB 4) and command failures stay unknown.
+        assert_eq!(interpret_systemctl(active, Some(4), "inactive\n").expect("query"), None);
+        assert_eq!(interpret_systemctl(active, Some(1), "").expect("query"), None);
+    }
+    #[test]
+    fn interprets_enabled_exit_codes_conservatively() {
+        let enabled = SystemctlAction::Enabled;
+        assert_eq!(interpret_systemctl(enabled, Some(0), "enabled\n").expect("query"), Some(true));
+        assert_eq!(interpret_systemctl(enabled, Some(0), "static\n").expect("query"), Some(true));
+        assert_eq!(
+            interpret_systemctl(enabled, Some(1), "disabled\n").expect("query"),
+            Some(false)
+        );
+        assert_eq!(interpret_systemctl(enabled, Some(1), "masked\n").expect("query"), Some(false));
+        assert_eq!(interpret_systemctl(enabled, Some(1), "linked\n").expect("query"), Some(false));
+        // Not-found, unrecognised states and empty output are unknown, not false.
+        assert_eq!(interpret_systemctl(enabled, Some(4), "not-found\n").expect("query"), None);
+        assert_eq!(interpret_systemctl(enabled, Some(1), "not-found\n").expect("query"), None);
+        assert_eq!(interpret_systemctl(enabled, Some(1), "").expect("query"), None);
+        assert_eq!(interpret_systemctl(enabled, Some(1), "bad\n").expect("query"), None);
+        assert_eq!(interpret_systemctl(enabled, Some(2), "enabled\n").expect("query"), None);
+    }
+    #[test]
+    fn signal_termination_is_a_command_failure() {
+        let error = interpret_systemctl(SystemctlAction::Active, None, "")
+            .expect_err("signal termination must fail");
+        assert!(matches!(error, SystemError::CommandFailed { status: None, .. }));
+    }
+    #[test]
+    fn missing_systemctl_is_reported_as_unavailable() {
+        let error = query_systemctl(
+            Path::new("/nonexistent/forge-systemctl"),
+            SystemctlAction::Active,
+            "example.service",
+        )
+        .expect_err("missing executable must fail");
+        assert!(matches!(error, SystemError::Unavailable("systemctl")));
     }
 }
