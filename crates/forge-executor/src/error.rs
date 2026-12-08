@@ -9,6 +9,8 @@ pub enum ExecutionError {
     OperationNotFound(String),
     #[error("operation {0} is not pending")]
     OperationNotPending(String),
+    #[error("run is blocked by operation {operation} in state {status:?}")]
+    RunBlocked { operation: String, status: OperationStatus },
     #[error("operation {operation} cannot start before dependency {dependency} succeeds")]
     DependencyNotSucceeded { operation: String, dependency: String },
     #[error("operation {running} is already running; cannot start {requested}")]
