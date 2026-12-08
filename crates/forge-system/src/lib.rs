@@ -10,7 +10,7 @@ pub mod target;
 pub use detection::{ArchSystemInspector, InspectionScope, SystemInspector};
 pub use error::SystemError;
 pub use providers::{
-    ArchPackageDbProvider, FileObservation, FileProvider, LocalFileProvider,
-    PackageProvider, ServiceProvider, SystemProviders, SystemdServiceProvider,
+    ArchPackageDbProvider, FileObservation, FileProvider, LocalFileProvider, PackageProvider,
+    ServiceProvider, SystemProviders, SystemdServiceProvider,
 };
 pub use target::{ResolvedTarget, TargetArea};

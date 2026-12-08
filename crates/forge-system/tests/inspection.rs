@@ -2,15 +2,13 @@ use std::{fs, path::PathBuf};
 
 use forge_domain::{PackageName, ServiceName, TargetContext};
 use forge_system::{
-    ArchPackageDbProvider, ArchSystemInspector, InspectionScope, PackageProvider,
-    ResolvedTarget, ServiceProvider, SystemInspector, SystemdServiceProvider,
+    ArchPackageDbProvider, ArchSystemInspector, InspectionScope, PackageProvider, ResolvedTarget,
+    ServiceProvider, SystemInspector, SystemdServiceProvider,
 };
 
 fn temp_root(label: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "synclite-forge-system-integration-{label}-{}",
-        std::process::id()
-    ));
+    let path = std::env::temp_dir()
+        .join(format!("synclite-forge-system-integration-{label}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&path);
     fs::create_dir_all(&path).expect("create fixture root");
     path
@@ -22,10 +20,8 @@ fn reads_installed_packages_from_pacman_local_database() {
     let root = temp_root("pacman");
     let package_dir = root.join("var/lib/pacman/local/demo-package-1.2-1");
     fs::create_dir_all(&package_dir).expect("create pacman fixture");
-    fs::write(
-        package_dir.join("desc"),
-        "%NAME%\ndemo-package\n\n%VERSION%\n1.2-1\n",
-    ).expect("write package metadata");
+    fs::write(package_dir.join("desc"), "%NAME%\ndemo-package\n\n%VERSION%\n1.2-1\n")
+        .expect("write package metadata");
 
     let target = ResolvedTarget::new(&root).expect("resolve target");
     let provider = ArchPackageDbProvider;
@@ -34,8 +30,10 @@ fn reads_installed_packages_from_pacman_local_database() {
     assert_eq!(installed[0].name.as_str(), "demo-package");
     assert_eq!(installed[0].version.as_deref(), Some("1.2-1"));
 
-    let requested = vec![PackageName::new("demo-package").expect("valid package"),
-        PackageName::new("missing-package").expect("valid package")];
+    let requested = vec![
+        PackageName::new("demo-package").expect("valid package"),
+        PackageName::new("missing-package").expect("valid package"),
+    ];
     let observed = provider.installed(&target, Some(&requested)).expect("query packages");
     assert_eq!(observed.len(), 2);
     assert!(observed[0].installed);
@@ -54,8 +52,8 @@ fn inspector_reads_os_metadata_from_explicit_target_root() {
     let target = TargetContext::setup(root.clone(), None).expect("target context");
     let inspector = ArchSystemInspector::default();
 
-    let snapshot = inspector.inspect(&target, &InspectionScope::operating_system())
-        .expect("inspect target");
+    let snapshot =
+        inspector.inspect(&target, &InspectionScope::operating_system()).expect("inspect target");
     let os = snapshot.os.expect("OS metadata");
     assert_eq!(os.id.as_deref(), Some("arch"));
     assert_eq!(os.version.as_deref(), Some("rolling"));
@@ -69,13 +67,12 @@ fn offline_service_state_is_unknown_not_false() {
     let root = temp_root("offline-service");
     let target = ResolvedTarget::new(&root).expect("resolve target");
     let service = ServiceName::new("example.service").expect("valid service");
-    let observation = SystemdServiceProvider.inspect(&target, &service)
-        .expect("offline inspection");
+    let observation =
+        SystemdServiceProvider.inspect(&target, &service).expect("offline inspection");
     assert_eq!(observation.enabled, None);
     assert_eq!(observation.active, None);
     let _ = fs::remove_dir_all(root);
 }
-
 
 #[cfg(unix)]
 #[test]
@@ -91,7 +88,8 @@ fn rejects_pacman_metadata_symlink_outside_target() {
     symlink(outside.join("desc"), package_dir.join("desc")).expect("create metadata symlink");
 
     let target = ResolvedTarget::new(&root).expect("resolve target");
-    let error = ArchPackageDbProvider.installed(&target, None)
+    let error = ArchPackageDbProvider
+        .installed(&target, None)
         .expect_err("metadata symlink must be rejected");
     assert!(matches!(error, forge_system::SystemError::PathEscape { .. }));
     let _ = fs::remove_dir_all(root);

@@ -4,7 +4,12 @@ use std::{io, path::PathBuf};
 #[derive(Debug, thiserror::Error)]
 pub enum SystemError {
     #[error("failed to {operation} {path:?}: {source}")]
-    Io { operation: &'static str, path: PathBuf, #[source] source: io::Error },
+    Io {
+        operation: &'static str,
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     #[error("invalid target root {path:?}: {reason}")]
     InvalidTarget { path: PathBuf, reason: String },
     #[error("managed path {path:?} escapes target root {root:?}")]

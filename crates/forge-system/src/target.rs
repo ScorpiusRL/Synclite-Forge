@@ -1,14 +1,24 @@
 //! Explicit, canonical filesystem targets and containment checks.
-use std::{fs, path::{Component, Path, PathBuf}};
-use forge_domain::TargetContext;
 use crate::error::SystemError;
+use forge_domain::TargetContext;
+use std::{
+    fs,
+    path::{Component, Path, PathBuf},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TargetArea { System, Home, Live }
+pub enum TargetArea {
+    System,
+    Home,
+    Live,
+}
 
 /// Canonical target root plus an optional in-root prefix (for a target user's home).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedTarget { root: PathBuf, prefix: PathBuf }
+pub struct ResolvedTarget {
+    root: PathBuf,
+    prefix: PathBuf,
+}
 
 impl ResolvedTarget {
     pub fn from_context(context: &TargetContext, area: TargetArea) -> Result<Self, SystemError> {
@@ -26,9 +36,11 @@ impl ResolvedTarget {
                     path: context.target_root().to_path_buf(),
                     reason: "TargetHome requires a target user".into(),
                 })?;
-                let relative = user.home().strip_prefix("/").map_err(|_| SystemError::InvalidTarget {
-                    path: user.home().to_path_buf(), reason: "target home must be absolute".into(),
-                })?;
+                let relative =
+                    user.home().strip_prefix("/").map_err(|_| SystemError::InvalidTarget {
+                        path: user.home().to_path_buf(),
+                        reason: "target home must be absolute".into(),
+                    })?;
                 let mut target = Self::new(context.target_root())?;
                 validate_relative(relative)?;
                 target.prefix = relative.to_path_buf();
@@ -44,13 +56,18 @@ impl ResolvedTarget {
         let metadata = fs::metadata(&canonical)
             .map_err(|source| SystemError::io("inspect target root", &canonical, source))?;
         if !metadata.is_dir() {
-            return Err(SystemError::InvalidTarget { path: canonical, reason: "target root is not a directory".into() });
+            return Err(SystemError::InvalidTarget {
+                path: canonical,
+                reason: "target root is not a directory".into(),
+            });
         }
         Ok(Self { root: canonical, prefix: PathBuf::new() })
     }
 
     /// The canonical containment root, not the optional home subdirectory.
-    pub fn root(&self) -> &Path { &self.root }
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
 
     /// Resolve a relative path and reject existing symlinks that escape root.
     /// The original path is retained after its canonical destination is checked,
@@ -73,7 +90,9 @@ impl ResolvedTarget {
                         Ok(canonical_ancestor) => {
                             ensure_contained(&self.root, &canonical_ancestor)?;
                             let mut resolved = canonical_ancestor;
-                            for component in missing.iter().rev() { resolved.push(component); }
+                            for component in missing.iter().rev() {
+                                resolved.push(component);
+                            }
                             ensure_contained(&self.root, &resolved)?;
                             return Ok(candidate);
                         }
@@ -82,9 +101,17 @@ impl ResolvedTarget {
                                 SystemError::io("resolve managed path", &candidate, source)
                             })?;
                             missing.push(name.to_os_string());
-                            ancestor = ancestor.parent().ok_or_else(|| SystemError::InvalidManagedPath(relative.to_path_buf()))?;
+                            ancestor = ancestor.parent().ok_or_else(|| {
+                                SystemError::InvalidManagedPath(relative.to_path_buf())
+                            })?;
                         }
-                        Err(source) => return Err(SystemError::io("canonicalize managed path ancestor", ancestor, source)),
+                        Err(source) => {
+                            return Err(SystemError::io(
+                                "canonicalize managed path ancestor",
+                                ancestor,
+                                source,
+                            ));
+                        }
                     }
                 }
             }
@@ -105,7 +132,9 @@ fn validate_relative(path: &Path) -> Result<(), SystemError> {
     Ok(())
 }
 fn ensure_contained(root: &Path, candidate: &Path) -> Result<(), SystemError> {
-    if candidate.starts_with(root) { Ok(()) } else {
+    if candidate.starts_with(root) {
+        Ok(())
+    } else {
         Err(SystemError::PathEscape { path: candidate.to_path_buf(), root: root.to_path_buf() })
     }
 }
@@ -114,10 +143,11 @@ fn ensure_contained(root: &Path, candidate: &Path) -> Result<(), SystemError> {
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
-    use forge_domain::{TargetUser, TargetContext};
+    use forge_domain::{TargetContext, TargetUser};
     use std::{fs, path::PathBuf};
     fn temp_root(label: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("synclite-forge-system-{label}-{}", std::process::id()));
+        let path = std::env::temp_dir()
+            .join(format!("synclite-forge-system-{label}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).expect("create test root");
         path
@@ -128,8 +158,14 @@ mod tests {
         fs::create_dir_all(root.join("etc")).expect("create etc");
         fs::write(root.join("etc/os-release"), "ID=arch").expect("write fixture");
         let target = ResolvedTarget::new(&root).expect("resolve root");
-        assert_eq!(target.resolve("etc/os-release").expect("existing"), root.join("etc/os-release"));
-        assert_eq!(target.resolve("home/test/.config").expect("missing"), root.join("home/test/.config"));
+        assert_eq!(
+            target.resolve("etc/os-release").expect("existing"),
+            root.join("etc/os-release")
+        );
+        assert_eq!(
+            target.resolve("home/test/.config").expect("missing"),
+            root.join("home/test/.config")
+        );
         let _ = fs::remove_dir_all(root);
     }
     #[test]
