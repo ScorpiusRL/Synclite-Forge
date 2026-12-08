@@ -10,7 +10,7 @@ pub enum ApplicationError {
     #[error(transparent)]
     Domain(#[from] DomainError),
     #[error(transparent)]
-    Definitions(#[from] DefinitionError),
+    Definitions(Box<DefinitionError>),
     #[error(transparent)]
     System(#[from] SystemError),
     #[error("Setup planning requires a Setup target context")]
@@ -27,4 +27,12 @@ pub enum ApplicationError {
     ComponentConflict { first: String, second: String },
     #[error("component {component:?} declares incompatible desired states for {kind} {name:?}")]
     DesiredStateConflict { component: String, kind: &'static str, name: String },
+}
+
+impl From<DefinitionError> for ApplicationError {
+    fn from(error: DefinitionError) -> Self {
+        // DefinitionError carries a TOML parser error and is much larger than
+        // the other variants; keep ApplicationError small at every call site.
+        Self::Definitions(Box::new(error))
+    }
 }
