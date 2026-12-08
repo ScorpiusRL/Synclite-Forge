@@ -277,11 +277,13 @@ fn append_package_operations(
         }
     }
 
-    for component in component_order {
+    for (index, component) in component_order.iter().enumerate() {
         let Some(packages) = by_component.remove(component) else {
             continue;
         };
-        let id = OperationId::new(format!("install-{component}"))?;
+        // IDs are based on deterministic topological position, not the
+        // component identifier length (which may already be 128 bytes).
+        let id = OperationId::new(format!("install-{index}"))?;
         let summary = format!(
             "Install {}",
             packages.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
