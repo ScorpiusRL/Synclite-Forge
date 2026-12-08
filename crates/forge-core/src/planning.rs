@@ -53,12 +53,10 @@ where
         let mut selected_profiles = request.profiles;
         selected_profiles.sort();
         if selected_profiles.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(ApplicationError::Domain(
-                forge_domain::DomainError::InvalidValue {
-                    kind: "selected profile",
-                    reason: "the same profile was selected more than once".into(),
-                },
-            ));
+            return Err(ApplicationError::Domain(forge_domain::DomainError::InvalidValue {
+                kind: "selected profile",
+                reason: "the same profile was selected more than once".into(),
+            }));
         }
 
         let mut roots = Vec::new();
@@ -75,13 +73,7 @@ where
         let mut traversal = Vec::new();
         let mut ordered_components = Vec::new();
         for root in &roots {
-            visit_component(
-                root,
-                registry,
-                &mut states,
-                &mut traversal,
-                &mut ordered_components,
-            )?;
+            visit_component(root, registry, &mut states, &mut traversal, &mut ordered_components)?;
         }
 
         let selected: BTreeSet<ComponentId> = ordered_components.iter().cloned().collect();
@@ -101,15 +93,10 @@ where
 
         let mut warnings = Vec::new();
         let mut operations = Vec::new();
-        append_package_operations(
-            &package_owners,
-            &ordered_components,
+        append_component_operations(
             registry,
-            &snapshot,
-            &mut operations,
-            &mut warnings,
-        )?;
-        append_service_operations(
+            &ordered_components,
+            &package_owners,
             &service_owners,
             &snapshot,
             &mut operations,
@@ -168,9 +155,8 @@ fn visit_component(
         _ => {}
     }
 
-    let component = registry
-        .component(id)
-        .ok_or_else(|| ApplicationError::UnknownComponent(id.to_string()))?;
+    let component =
+        registry.component(id).ok_or_else(|| ApplicationError::UnknownComponent(id.to_string()))?;
     states.insert(id.clone(), 1);
     traversal.push(id.clone());
 
@@ -248,28 +234,33 @@ fn collect_desired_state(
     Ok((packages, services, files))
 }
 
-fn append_package_operations(
-    owners: &PackageOwners,
-    component_order: &[ComponentId],
+/// Emit package and service operations in deterministic component order.
+///
+/// Operations are grouped by component, and components are visited in the
+/// already computed topological order, so every operation of a prerequisite
+/// component precedes every operation of a dependent component. Each operation
+/// declares the operations of its transitive prerequisites in `depends_on`,
+/// which keeps the dependency edge visible even when an intermediate component
+/// contributes no operation of its own.
+fn append_component_operations(
     registry: &DefinitionRegistry,
+    component_order: &[ComponentId],
+    package_owners: &PackageOwners,
+    service_owners: &ServiceOwners,
     snapshot: &SystemSnapshot,
     operations: &mut Vec<Operation>,
     warnings: &mut Vec<PlanWarning>,
 ) -> Result<(), ApplicationError> {
-    let observed: BTreeMap<PackageName, bool> = snapshot
-        .packages
-        .iter()
-        .map(|item| (item.name.clone(), item.installed))
-        .collect();
-    let mut by_component: BTreeMap<ComponentId, Vec<PackageName>> = BTreeMap::new();
+    let observed_packages: BTreeMap<&PackageName, bool> =
+        snapshot.packages.iter().map(|item| (&item.name, item.installed)).collect();
+    let observed_services: BTreeMap<&ServiceName, Option<bool>> =
+        snapshot.services.iter().map(|item| (&item.name, item.enabled)).collect();
 
-    for (package, component) in owners {
-        match observed.get(package) {
+    let mut packages_by_component: BTreeMap<&ComponentId, Vec<&PackageName>> = BTreeMap::new();
+    for (package, component) in package_owners {
+        match observed_packages.get(package) {
             Some(true) => {}
-            Some(false) => by_component
-                .entry(component.clone())
-                .or_default()
-                .push(package.clone()),
+            Some(false) => packages_by_component.entry(component).or_default().push(package),
             None => warnings.push(PlanWarning {
                 code: "package-state-unknown".into(),
                 message: format!(
@@ -279,79 +270,96 @@ fn append_package_operations(
         }
     }
 
-    let mut operation_ids = BTreeMap::new();
-    for (index, component) in component_order.iter().enumerate() {
-        let Some(packages) = by_component.remove(component) else {
-            continue;
-        };
-        // IDs are based on deterministic topological position, not the
-        // component identifier length (which may already be 128 bytes).
-        let id = OperationId::new(format!("install-{index}"))?;
+    let mut services_by_component: BTreeMap<&ComponentId, Vec<(&ServiceName, bool)>> =
+        BTreeMap::new();
+    for (service, (enabled, component)) in service_owners {
+        services_by_component.entry(component).or_default().push((service, *enabled));
+    }
+
+    let mut own_operations: BTreeMap<ComponentId, Vec<OperationId>> = BTreeMap::new();
+    let mut prerequisite_operations: BTreeMap<ComponentId, BTreeSet<OperationId>> = BTreeMap::new();
+
+    for (component_index, component) in component_order.iter().enumerate() {
         let definition = registry
             .component(component)
             .ok_or_else(|| ApplicationError::UnknownComponent(component.to_string()))?;
-        let mut depends_on = definition
-            .dependencies
-            .iter()
-            .filter_map(|dependency| operation_ids.get(dependency).cloned())
-            .collect::<Vec<_>>();
-        depends_on.sort();
-        let summary = format!(
-            "Install {}",
-            packages.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
-        );
-        operations.push(Operation {
-            id,
-            component: Some(component),
-            summary,
-            kind: OperationKind::InstallPackages { packages },
-            target: OperationTarget::TargetSystem,
-            risk: OperationRisk::Moderate,
-            privilege: PrivilegeRequirement::Elevated,
-            depends_on,
-        });
-        operation_ids.insert(component.clone(), id);
-    }
-    Ok(())
-}
 
-fn append_service_operations(
-    owners: &ServiceOwners,
-    snapshot: &SystemSnapshot,
-    operations: &mut Vec<Operation>,
-    warnings: &mut Vec<PlanWarning>,
-) -> Result<(), ApplicationError> {
-    let observed: BTreeMap<ServiceName, Option<bool>> = snapshot
-        .services
-        .iter()
-        .map(|item| (item.name.clone(), item.enabled))
-        .collect();
+        let mut prerequisites = BTreeSet::new();
+        for dependency in &definition.dependencies {
+            if let Some(operations) = prerequisite_operations.get(dependency) {
+                prerequisites.extend(operations.iter().cloned());
+            }
+            if let Some(operations) = own_operations.get(dependency) {
+                prerequisites.extend(operations.iter().cloned());
+            }
+        }
 
-    for (index, (service, (desired, component))) in owners.iter().enumerate() {
-        match observed.get(service) {
-            Some(Some(current)) if current == desired => {}
-            Some(Some(_)) => operations.push(Operation {
-                id: OperationId::new(format!("service-{index}"))?,
+        let mut emitted = Vec::new();
+
+        if let Some(packages) = packages_by_component.get(component) {
+            let packages = packages.iter().map(|package| (*package).clone()).collect::<Vec<_>>();
+            // IDs are based on deterministic topological position, not the
+            // component identifier length (which may already be 128 bytes).
+            let id = OperationId::new(format!("install-{component_index}"))?;
+            operations.push(Operation {
+                id: id.clone(),
                 component: Some(component.clone()),
                 summary: format!(
-                    "{} service {service}",
-                    if *desired { "Enable" } else { "Disable" }
+                    "Install {}",
+                    packages.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
                 ),
-                kind: OperationKind::SetServiceEnabled {
-                    service: service.clone(),
-                    enabled: *desired,
-                },
+                kind: OperationKind::InstallPackages { packages },
                 target: OperationTarget::TargetSystem,
                 risk: OperationRisk::Moderate,
                 privilege: PrivilegeRequirement::Elevated,
-                depends_on: Vec::new(),
-            }),
-            Some(None) | None => warnings.push(PlanWarning {
-                code: "service-state-unknown".into(),
-                message: format!(
-                    "The enabled state of service {service} is unknown; no service operation was generated."
-                ),
-            }),
+                depends_on: prerequisites.iter().cloned().collect(),
+            });
+            emitted.push(id);
+        }
+
+        if let Some(services) = services_by_component.get(component) {
+            for (service_index, &(service, desired)) in services.iter().enumerate() {
+                match observed_services.get(service) {
+                    Some(Some(current)) if *current == desired => {}
+                    Some(Some(_)) => {
+                        // A service is enabled only after the packages of this
+                        // component are installed.
+                        let mut depends_on = prerequisites.clone();
+                        depends_on.extend(emitted.iter().cloned());
+                        let id = OperationId::new(format!(
+                            "service-{component_index}-{service_index}"
+                        ))?;
+                        operations.push(Operation {
+                            id: id.clone(),
+                            component: Some(component.clone()),
+                            summary: format!(
+                                "{} service {service}",
+                                if desired { "Enable" } else { "Disable" }
+                            ),
+                            kind: OperationKind::SetServiceEnabled {
+                                service: service.clone(),
+                                enabled: desired,
+                            },
+                            target: OperationTarget::TargetSystem,
+                            risk: OperationRisk::Moderate,
+                            privilege: PrivilegeRequirement::Elevated,
+                            depends_on: depends_on.into_iter().collect(),
+                        });
+                        emitted.push(id);
+                    }
+                    Some(None) | None => warnings.push(PlanWarning {
+                        code: "service-state-unknown".into(),
+                        message: format!(
+                            "The enabled state of service {service} is unknown; no service operation was generated."
+                        ),
+                    }),
+                }
+            }
+        }
+
+        prerequisite_operations.insert(component.clone(), prerequisites);
+        if !emitted.is_empty() {
+            own_operations.insert(component.clone(), emitted);
         }
     }
     Ok(())
@@ -359,14 +367,17 @@ fn append_service_operations(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used)]
-
     use super::*;
-    use std::{fs, path::PathBuf, sync::{Mutex, atomic::{AtomicU64, Ordering}}};
-
-    use forge_domain::{
-        OperatingSystemInfo, PackageObservation, ServiceObservation, TargetUser,
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+        sync::{
+            Mutex,
+            atomic::{AtomicU64, Ordering},
+        },
     };
+
+    use forge_domain::{OperatingSystemInfo, PackageObservation, ServiceObservation, TargetUser};
     use forge_system::{SystemError, SystemInspector};
 
     struct FakeInspector {
@@ -378,9 +389,15 @@ mod tests {
         fn new(snapshot: SystemSnapshot) -> Self {
             Self { snapshot, scopes: Mutex::new(Vec::new()) }
         }
+
+        #[allow(clippy::expect_used)]
+        fn recorded_scopes(&self) -> Vec<InspectionScope> {
+            self.scopes.lock().expect("scope mutex").clone()
+        }
     }
 
     impl SystemInspector for FakeInspector {
+        #[allow(clippy::expect_used)]
         fn inspect(
             &self,
             _target: &TargetContext,
@@ -391,6 +408,19 @@ mod tests {
         }
     }
 
+    struct FailingInspector;
+
+    impl SystemInspector for FailingInspector {
+        fn inspect(
+            &self,
+            _target: &TargetContext,
+            _scope: &InspectionScope,
+        ) -> Result<SystemSnapshot, SystemError> {
+            Err(SystemError::Unavailable("test inspection"))
+        }
+    }
+
+    #[allow(clippy::expect_used)]
     fn temp_definitions() -> PathBuf {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let serial = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -418,7 +448,13 @@ mod tests {
         root
     }
 
+    #[allow(clippy::expect_used)]
     fn request() -> SetupPlanRequest {
+        request_for(&["workstation"])
+    }
+
+    #[allow(clippy::expect_used)]
+    fn request_for(profiles: &[&str]) -> SetupPlanRequest {
         SetupPlanRequest {
             plan_id: PlanId::new("setup-test").expect("plan id"),
             target: TargetContext::setup(
@@ -426,70 +462,139 @@ mod tests {
                 Some(TargetUser::new("tester", "/home/tester").expect("target user")),
             )
             .expect("target"),
-            profiles: vec![ProfileId::new("workstation").expect("profile id")],
+            profiles: profiles.iter().map(|id| profile_id(id)).collect(),
         }
     }
 
+    #[allow(clippy::expect_used)]
     fn registry() -> DefinitionRegistry {
         DefinitionRegistry::load(&temp_definitions()).expect("registry")
     }
 
+    #[allow(clippy::expect_used)]
+    fn profile_id(value: &str) -> ProfileId {
+        ProfileId::new(value).expect("profile id")
+    }
+
+    #[allow(clippy::expect_used)]
+    fn write_component(root: &Path, name: &str, contents: &str) {
+        fs::write(root.join("components").join(name), contents).expect("component fixture");
+    }
+
+    #[allow(clippy::expect_used)]
+    fn write_profile(root: &Path, name: &str, contents: &str) {
+        fs::write(root.join("profiles").join(name), contents).expect("profile fixture");
+    }
+
+    #[allow(clippy::expect_used)]
+    fn package(name: &str, installed: bool) -> PackageObservation {
+        PackageObservation {
+            name: PackageName::new(name).expect("package"),
+            installed,
+            version: None,
+        }
+    }
+
+    #[allow(clippy::expect_used)]
+    fn service(name: &str, enabled: Option<bool>) -> ServiceObservation {
+        ServiceObservation { name: ServiceName::new(name).expect("service"), enabled, active: None }
+    }
+
+    fn snapshot(
+        packages: Vec<PackageObservation>,
+        services: Vec<ServiceObservation>,
+    ) -> SystemSnapshot {
+        SystemSnapshot { os: None, packages, services }
+    }
+
+    #[allow(clippy::expect_used)]
+    fn load(root: &Path) -> DefinitionRegistry {
+        DefinitionRegistry::load(root).expect("registry")
+    }
+
+    fn component_names(plan: &InstallationPlan) -> Vec<&str> {
+        plan.operations
+            .iter()
+            .filter_map(|operation| operation.component.as_ref().map(ComponentId::as_str))
+            .collect()
+    }
+
     #[test]
+    #[allow(clippy::expect_used)]
     fn builds_deterministic_plan_for_missing_packages_and_services() {
-        let snapshot = SystemSnapshot {
+        let observed = SystemSnapshot {
             os: Some(OperatingSystemInfo {
                 id: Some("arch".into()),
                 version: Some("rolling".into()),
                 architecture: None,
             }),
-            packages: vec![
-                PackageObservation {
-                    name: PackageName::new("git").expect("package"),
-                    installed: false,
-                    version: None,
-                },
-                PackageObservation {
-                    name: PackageName::new("vim").expect("package"),
-                    installed: false,
-                    version: None,
-                },
-            ],
-            services: vec![ServiceObservation {
-                name: ServiceName::new("sshd.service").expect("service"),
-                enabled: Some(false),
-                active: None,
-            }],
+            packages: vec![package("git", false), package("vim", false)],
+            services: vec![service("sshd.service", Some(false))],
         };
-        let planner = SetupPlanner::new(FakeInspector::new(snapshot));
+        let planner = SetupPlanner::new(FakeInspector::new(observed));
         let registry = registry();
         let first = planner.plan(&registry, request()).expect("plan");
         let second = planner.plan(&registry, request()).expect("same plan");
+
         assert_eq!(first, second);
-        assert_eq!(first.selected_components.len(), 2);
+        assert_eq!(
+            first.selected_components,
+            vec![ComponentId::new("base").expect("id"), ComponentId::new("editor").expect("id")]
+        );
+        assert_eq!(component_names(&first), vec!["base", "editor", "editor"]);
         assert_eq!(first.operations.len(), 3);
-        assert_eq!(first.operations[0].component.as_ref().map(ComponentId::as_str), Some("base"));
-        assert_eq!(first.operations[1].component.as_ref().map(ComponentId::as_str), Some("editor"));
         assert_eq!(first.operations[1].depends_on, vec![first.operations[0].id.clone()]);
-        assert!(matches!(
-            &first.operations[0].kind,
-            OperationKind::InstallPackages { .. }
-        ));
+        assert_eq!(
+            first.operations[2].depends_on,
+            vec![first.operations[0].id.clone(), first.operations[1].id.clone()]
+        );
+        assert!(matches!(&first.operations[0].kind, OperationKind::InstallPackages { .. }));
         assert!(matches!(
             &first.operations[2].kind,
             OperationKind::SetServiceEnabled { enabled: true, .. }
         ));
+        assert!(
+            first
+                .operations
+                .iter()
+                .all(|operation| operation.target == OperationTarget::TargetSystem)
+        );
         assert_eq!(first.fingerprint, PlanFingerprint::calculate(&first));
+        first.validate().expect("valid plan");
+
+        let scopes = planner.inspector.recorded_scopes();
+        assert_eq!(scopes.len(), 2);
+        assert!(!scopes[0].operating_system);
+        assert_eq!(
+            scopes[0].packages,
+            Some(vec![
+                PackageName::new("git").expect("package"),
+                PackageName::new("vim").expect("package"),
+            ])
+        );
+        assert_eq!(scopes[0].services, vec![ServiceName::new("sshd.service").expect("service")]);
     }
 
     #[test]
+    #[allow(clippy::expect_used)]
     fn unknown_observations_are_warnings_not_false_facts() {
         let planner = SetupPlanner::new(FakeInspector::new(SystemSnapshot::default()));
         let plan = planner.plan(&registry(), request()).expect("plan");
         assert!(plan.operations.is_empty());
         assert_eq!(plan.warnings.len(), 3);
+        assert_eq!(
+            plan.warnings.iter().filter(|warning| warning.code == "package-state-unknown").count(),
+            2
+        );
+        assert_eq!(
+            plan.warnings.iter().filter(|warning| warning.code == "service-state-unknown").count(),
+            1
+        );
+        plan.validate().expect("valid empty plan");
     }
 
     #[test]
+    #[allow(clippy::expect_used)]
     fn rejects_full_install_context_for_setup_planning() {
         let planner = SetupPlanner::new(FakeInspector::new(SystemSnapshot::default()));
         let mut request = request();
@@ -499,6 +604,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::expect_used)]
     fn rejects_empty_profile_selection() {
         let planner = SetupPlanner::new(FakeInspector::new(SystemSnapshot::default()));
         let mut request = request();
@@ -510,6 +616,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::expect_used)]
     fn rejects_duplicate_profile_selection() {
         let planner = SetupPlanner::new(FakeInspector::new(SystemSnapshot::default()));
         let mut request = request();
@@ -518,15 +625,33 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::expect_used)]
     fn target_user_is_not_required_for_system_scope_operations() {
-        let planner = SetupPlanner::new(FakeInspector::new(SystemSnapshot::default()));
+        let observed = snapshot(
+            vec![package("git", false), package("vim", false)],
+            vec![service("sshd.service", Some(false))],
+        );
+        let planner = SetupPlanner::new(FakeInspector::new(observed));
         let mut request = request();
         request.target = TargetContext::setup("/", None).expect("target");
         let plan = planner.plan(&registry(), request).expect("plan");
-        assert!(plan.operations.iter().all(|op| op.target == OperationTarget::TargetSystem));
+        assert_eq!(plan.operations.len(), 3);
+        assert!(
+            plan.operations
+                .iter()
+                .all(|operation| operation.target == OperationTarget::TargetSystem)
+        );
+        assert!(plan.operations.iter().all(|operation| {
+            !matches!(
+                operation.target,
+                OperationTarget::LiveEnvironment | OperationTarget::BlockDevice(_)
+            )
+        }));
+        plan.validate().expect("valid setup plan");
     }
 
     #[test]
+    #[allow(clippy::expect_used)]
     fn defers_file_entries_without_generating_unsafe_operations() {
         let root = temp_definitions();
         fs::write(
@@ -538,13 +663,15 @@ mod tests {
         let planner = SetupPlanner::new(FakeInspector::new(SystemSnapshot::default()));
         let plan = planner.plan(&registry, request()).expect("plan");
         assert!(plan.warnings.iter().any(|warning| warning.code == "file-planning-deferred"));
-        assert!(plan.operations.iter().all(|operation| !matches!(
-            &operation.kind,
-            OperationKind::DeployFile { .. }
-        )));
+        assert!(
+            plan.operations
+                .iter()
+                .all(|operation| !matches!(&operation.kind, OperationKind::DeployFile { .. }))
+        );
     }
 
     #[test]
+    #[allow(clippy::expect_used)]
     fn rejects_conflicting_service_desired_states() {
         let root = temp_definitions();
         fs::write(
@@ -561,6 +688,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::expect_used)]
     fn rejects_selected_component_conflicts() {
         let root = temp_definitions();
         fs::write(
@@ -577,6 +705,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::expect_used)]
     fn detects_dependency_cycles() {
         let root = temp_definitions();
         fs::write(
@@ -586,9 +715,377 @@ mod tests {
         .expect("replace base fixture");
         let registry = DefinitionRegistry::load(&root).expect("registry");
         let planner = SetupPlanner::new(FakeInspector::new(SystemSnapshot::default()));
+        let error = planner.plan(&registry, request()).expect_err("cycle must be rejected");
+        let ApplicationError::DependencyCycle(message) = error else {
+            panic!("expected a dependency cycle, got {error}");
+        };
+        assert_eq!(message, "base -> editor -> base");
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn empty_profile_produces_an_empty_plan() {
+        let root = temp_definitions();
+        write_profile(
+            &root,
+            "empty.toml",
+            "schema_version = 1\nid = \"empty\"\nname = \"Empty\"\ncomponents = []\n",
+        );
+        let registry = load(&root);
+        let planner = SetupPlanner::new(FakeInspector::new(SystemSnapshot::default()));
+        let plan = planner.plan(&registry, request_for(&["empty"])).expect("plan");
+
+        assert_eq!(plan.selected_profiles, vec![profile_id("empty")]);
+        assert!(plan.selected_components.is_empty());
+        assert!(plan.operations.is_empty());
+        assert!(plan.warnings.is_empty());
+        assert_eq!(plan.fingerprint, PlanFingerprint::calculate(&plan));
+        plan.validate().expect("valid empty plan");
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn multiple_profiles_share_dependencies_without_duplicates() {
+        let root = temp_definitions();
+        write_profile(
+            &root,
+            "base-only.toml",
+            "schema_version = 1\nid = \"base-only\"\nname = \"Base only\"\ncomponents = [\"base\"]\n",
+        );
+        write_profile(
+            &root,
+            "editor-only.toml",
+            "schema_version = 1\nid = \"editor-only\"\nname = \"Editor only\"\ncomponents = [\"editor\"]\n",
+        );
+        let registry = load(&root);
+        let planner = SetupPlanner::new(FakeInspector::new(snapshot(
+            vec![package("git", false), package("vim", false)],
+            vec![service("sshd.service", Some(false))],
+        )));
+        let plan =
+            planner.plan(&registry, request_for(&["editor-only", "base-only"])).expect("plan");
+
+        assert_eq!(
+            plan.selected_profiles,
+            vec![profile_id("base-only"), profile_id("editor-only")]
+        );
+        assert_eq!(
+            plan.selected_components,
+            vec![ComponentId::new("base").expect("id"), ComponentId::new("editor").expect("id")]
+        );
+        assert_eq!(plan.operations.len(), 3);
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn multiple_components_requesting_the_same_package_generate_one_operation() {
+        let root = temp_definitions();
+        write_component(
+            &root,
+            "tools.toml",
+            "schema_version = 1\nid = \"tools\"\nname = \"Tools\"\ndependencies = []\nconflicts = []\n[desired_state]\npackages = [\"git\"]\n",
+        );
+        write_profile(
+            &root,
+            "shared.toml",
+            "schema_version = 1\nid = \"shared\"\nname = \"Shared\"\ncomponents = [\"base\", \"tools\"]\n",
+        );
+        let registry = load(&root);
+        let planner =
+            SetupPlanner::new(FakeInspector::new(snapshot(vec![package("git", false)], vec![])));
+        let plan = planner.plan(&registry, request_for(&["shared"])).expect("plan");
+
+        assert_eq!(plan.operations.len(), 1);
+        let OperationKind::InstallPackages { packages } = &plan.operations[0].kind else {
+            panic!("expected a package operation");
+        };
+        assert_eq!(packages, &vec![PackageName::new("git").expect("package")]);
+        assert_eq!(plan.operations[0].component.as_ref().map(ComponentId::as_str), Some("base"));
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn same_service_desired_by_two_components_is_merged() {
+        let root = temp_definitions();
+        write_component(
+            &root,
+            "base.toml",
+            "schema_version = 1\nid = \"base\"\nname = \"Base\"\ndependencies = []\nconflicts = []\n[desired_state]\n[[desired_state.services]]\nname = \"sshd.service\"\nenabled = true\n",
+        );
+        write_component(
+            &root,
+            "tools.toml",
+            "schema_version = 1\nid = \"tools\"\nname = \"Tools\"\ndependencies = []\nconflicts = []\n[desired_state]\n[[desired_state.services]]\nname = \"sshd.service\"\nenabled = true\n",
+        );
+        write_profile(
+            &root,
+            "shared.toml",
+            "schema_version = 1\nid = \"shared\"\nname = \"Shared\"\ncomponents = [\"base\", \"tools\"]\n",
+        );
+        let registry = load(&root);
+        let planner = SetupPlanner::new(FakeInspector::new(snapshot(
+            vec![],
+            vec![service("sshd.service", Some(false))],
+        )));
+        let plan = planner.plan(&registry, request_for(&["shared"])).expect("plan");
+
+        assert_eq!(plan.operations.len(), 1);
         assert!(matches!(
-            planner.plan(&registry, request()),
-            Err(ApplicationError::DependencyCycle(_))
+            plan.operations[0].kind,
+            OperationKind::SetServiceEnabled { enabled: true, .. }
         ));
+        assert_eq!(plan.operations[0].component.as_ref().map(ComponentId::as_str), Some("base"));
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn unknown_service_state_is_not_treated_as_disabled() {
+        let planner = SetupPlanner::new(FakeInspector::new(snapshot(
+            vec![package("git", true), package("vim", true)],
+            vec![service("sshd.service", None)],
+        )));
+        let plan = planner.plan(&registry(), request()).expect("plan");
+
+        assert!(plan.operations.is_empty());
+        assert_eq!(plan.warnings.len(), 1);
+        assert_eq!(plan.warnings[0].code, "service-state-unknown");
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn disables_service_when_observed_enabled() {
+        let root = temp_definitions();
+        write_component(
+            &root,
+            "stop.toml",
+            "schema_version = 1\nid = \"stop\"\nname = \"Stop\"\ndependencies = []\nconflicts = []\n[desired_state]\n[[desired_state.services]]\nname = \"sshd.service\"\nenabled = false\n",
+        );
+        write_profile(
+            &root,
+            "stop.toml",
+            "schema_version = 1\nid = \"stop\"\nname = \"Stop\"\ncomponents = [\"stop\"]\n",
+        );
+        let registry = load(&root);
+        let planner = SetupPlanner::new(FakeInspector::new(snapshot(
+            vec![],
+            vec![service("sshd.service", Some(true))],
+        )));
+        let plan = planner.plan(&registry, request_for(&["stop"])).expect("plan");
+
+        assert_eq!(plan.operations.len(), 1);
+        assert!(matches!(
+            plan.operations[0].kind,
+            OperationKind::SetServiceEnabled { enabled: false, .. }
+        ));
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn service_already_in_desired_state_generates_no_operation() {
+        let root = temp_definitions();
+        write_component(
+            &root,
+            "on.toml",
+            "schema_version = 1\nid = \"on\"\nname = \"On\"\ndependencies = []\nconflicts = []\n[desired_state]\n[[desired_state.services]]\nname = \"sshd.service\"\nenabled = true\n",
+        );
+        write_profile(
+            &root,
+            "on.toml",
+            "schema_version = 1\nid = \"on\"\nname = \"On\"\ncomponents = [\"on\"]\n",
+        );
+        let registry = load(&root);
+        let planner = SetupPlanner::new(FakeInspector::new(snapshot(
+            vec![],
+            vec![service("sshd.service", Some(true))],
+        )));
+        let plan = planner.plan(&registry, request_for(&["on"])).expect("plan");
+
+        assert!(plan.operations.is_empty());
+        assert!(plan.warnings.is_empty());
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn long_component_identifier_produces_bounded_operation_ids() {
+        let root = temp_definitions();
+        let long_id = "a".repeat(128);
+        write_component(
+            &root,
+            "long.toml",
+            &format!(
+                "schema_version = 1\nid = \"{long_id}\"\nname = \"Long\"\ndependencies = []\nconflicts = []\n[desired_state]\npackages = [\"git\"]\n"
+            ),
+        );
+        write_profile(
+            &root,
+            "long.toml",
+            &format!(
+                "schema_version = 1\nid = \"long\"\nname = \"Long\"\ncomponents = [\"{long_id}\"]\n"
+            ),
+        );
+        let registry = load(&root);
+        let planner =
+            SetupPlanner::new(FakeInspector::new(snapshot(vec![package("git", false)], vec![])));
+        let plan = planner.plan(&registry, request_for(&["long"])).expect("plan");
+
+        assert_eq!(plan.operations.len(), 1);
+        assert_eq!(
+            plan.operations[0].component.as_ref().map(ComponentId::as_str),
+            Some(long_id.as_str())
+        );
+        assert!(plan.operations[0].id.as_str().len() <= 128);
+        plan.validate().expect("valid plan");
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn dependency_service_operations_precede_dependent_package_operations() {
+        let root = temp_definitions();
+        write_component(
+            &root,
+            "base.toml",
+            "schema_version = 1\nid = \"base\"\nname = \"Base\"\ndependencies = []\nconflicts = []\n[desired_state]\n[[desired_state.services]]\nname = \"sshd.service\"\nenabled = true\n",
+        );
+        write_component(
+            &root,
+            "editor.toml",
+            "schema_version = 1\nid = \"editor\"\nname = \"Editor\"\ndependencies = [\"base\"]\nconflicts = []\n[desired_state]\npackages = [\"vim\"]\n",
+        );
+        let registry = load(&root);
+        let planner = SetupPlanner::new(FakeInspector::new(snapshot(
+            vec![package("vim", false)],
+            vec![service("sshd.service", Some(false))],
+        )));
+        let plan = planner.plan(&registry, request()).expect("plan");
+
+        assert_eq!(component_names(&plan), vec!["base", "editor"]);
+        assert_eq!(plan.operations.len(), 2);
+        assert!(matches!(
+            plan.operations[0].kind,
+            OperationKind::SetServiceEnabled { enabled: true, .. }
+        ));
+        assert!(matches!(plan.operations[1].kind, OperationKind::InstallPackages { .. }));
+        assert_eq!(plan.operations[1].depends_on, vec![plan.operations[0].id.clone()]);
+        plan.validate().expect("valid plan");
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn transitive_dependency_operations_reach_dependent_component() {
+        let root = temp_definitions();
+        write_component(
+            &root,
+            "base.toml",
+            "schema_version = 1\nid = \"base\"\nname = \"Base\"\ndependencies = []\nconflicts = []\n[desired_state]\npackages = [\"git\"]\n",
+        );
+        write_component(
+            &root,
+            "middle.toml",
+            "schema_version = 1\nid = \"middle\"\nname = \"Middle\"\ndependencies = [\"base\"]\nconflicts = []\n",
+        );
+        write_component(
+            &root,
+            "top.toml",
+            "schema_version = 1\nid = \"top\"\nname = \"Top\"\ndependencies = [\"middle\"]\nconflicts = []\n[desired_state]\npackages = [\"vim\"]\n",
+        );
+        write_profile(
+            &root,
+            "top.toml",
+            "schema_version = 1\nid = \"top\"\nname = \"Top\"\ncomponents = [\"top\"]\n",
+        );
+        let registry = load(&root);
+        let planner = SetupPlanner::new(FakeInspector::new(snapshot(
+            vec![package("git", false), package("vim", false)],
+            vec![],
+        )));
+        let plan = planner.plan(&registry, request_for(&["top"])).expect("plan");
+
+        assert_eq!(
+            plan.selected_components,
+            vec![
+                ComponentId::new("base").expect("id"),
+                ComponentId::new("middle").expect("id"),
+                ComponentId::new("top").expect("id"),
+            ]
+        );
+        assert_eq!(component_names(&plan), vec!["base", "top"]);
+        assert_eq!(plan.operations[1].depends_on, vec![plan.operations[0].id.clone()]);
+        plan.validate().expect("valid plan");
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn independent_dependency_branches_are_deterministic() {
+        let root = temp_definitions();
+        for (id, dependencies, package) in [
+            ("alpha", "", "alpha-pkg"),
+            ("beta", "", "beta-pkg"),
+            ("gamma", "dependencies = [\"alpha\"]\n", "gamma-pkg"),
+            ("delta", "dependencies = [\"beta\"]\n", "delta-pkg"),
+        ] {
+            write_component(
+                &root,
+                &format!("{id}.toml"),
+                &format!(
+                    "schema_version = 1\nid = \"{id}\"\nname = \"{id}\"\n{dependencies}conflicts = []\n[desired_state]\npackages = [\"{package}\"]\n"
+                ),
+            );
+        }
+        write_profile(
+            &root,
+            "branches.toml",
+            "schema_version = 1\nid = \"branches\"\nname = \"Branches\"\ncomponents = [\"gamma\", \"delta\"]\n",
+        );
+        let registry = load(&root);
+        let planner = SetupPlanner::new(FakeInspector::new(snapshot(
+            vec![
+                package("alpha-pkg", false),
+                package("beta-pkg", false),
+                package("gamma-pkg", false),
+                package("delta-pkg", false),
+            ],
+            vec![],
+        )));
+        let first = planner.plan(&registry, request_for(&["branches"])).expect("plan");
+        let second = planner.plan(&registry, request_for(&["branches"])).expect("plan");
+
+        assert_eq!(first, second);
+        assert_eq!(component_names(&first), vec!["beta", "delta", "alpha", "gamma"]);
+        first.validate().expect("valid plan");
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn inspector_failure_is_propagated_as_an_application_error() {
+        let planner = SetupPlanner::new(FailingInspector);
+        let error = planner.plan(&registry(), request()).expect_err("inspection must fail");
+        assert!(matches!(
+            error,
+            ApplicationError::System(SystemError::Unavailable("test inspection"))
+        ));
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn unknown_profile_is_rejected_before_inspection() {
+        let planner = SetupPlanner::new(FakeInspector::new(SystemSnapshot::default()));
+        let error =
+            planner.plan(&registry(), request_for(&["missing"])).expect_err("unknown profile");
+        assert!(matches!(error, ApplicationError::UnknownProfile(profile) if profile == "missing"));
+        assert!(planner.inspector.recorded_scopes().is_empty());
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn facade_exposes_setup_planning() {
+        let observed = snapshot(
+            vec![package("git", false), package("vim", false)],
+            vec![service("sshd.service", Some(false))],
+        );
+        let application = crate::ForgeApplication::new(registry(), FakeInspector::new(observed));
+        let plan = application.create_setup_plan(request()).expect("plan");
+
+        assert_eq!(plan.selected_components.len(), 2);
+        assert_eq!(plan.operations.len(), 3);
     }
 }
