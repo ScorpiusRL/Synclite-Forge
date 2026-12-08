@@ -119,7 +119,8 @@ fn in_memory_store_round_trips_reports() {
     let store = InMemoryRunStore::default();
     let report = runner.report();
     store.create(&report).expect("create report");
-    assert_eq!(store.load(&report.run_id).expect("load report"), Some(report));
+    assert_eq!(store.load(&report.run_id).expect("load report"), Some(report.clone()));
+    assert!(matches!(store.create(&report), Err(ExecutionError::RunAlreadyExists(_))));
 }
 
 #[test]
