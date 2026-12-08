@@ -118,7 +118,7 @@ fn in_memory_store_round_trips_reports() {
     .expect("runner");
     let store = InMemoryRunStore::default();
     let report = runner.report();
-    store.save(&report).expect("save report");
+    store.create(&report).expect("create report");
     assert_eq!(store.load(&report.run_id).expect("load report"), Some(report));
 }
 
