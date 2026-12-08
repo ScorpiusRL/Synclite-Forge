@@ -1,6 +1,9 @@
 //! Deterministic, read-only desired-state planning.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use forge_components::DefinitionRegistry;
 use forge_domain::{
@@ -93,7 +96,7 @@ where
         let package_names: Vec<PackageName> = package_owners.keys().cloned().collect();
         let service_names: Vec<ServiceName> = service_owners.keys().cloned().collect();
         let scope = InspectionScope {
-            operating_system: true,
+            operating_system: false,
             packages: Some(package_names),
             services: service_names,
         };
@@ -103,6 +106,7 @@ where
         let mut operations = Vec::new();
         append_package_operations(
             &package_owners,
+            &ordered_components,
             &snapshot,
             &mut operations,
             &mut warnings,
@@ -248,6 +252,7 @@ fn collect_desired_state(
 
 fn append_package_operations(
     owners: &PackageOwners,
+    component_order: &[ComponentId],
     snapshot: &SystemSnapshot,
     operations: &mut Vec<Operation>,
     warnings: &mut Vec<PlanWarning>,
@@ -275,7 +280,10 @@ fn append_package_operations(
         }
     }
 
-    for (component, packages) in by_component {
+    for component in component_order {
+        let Some(packages) = by_component.remove(component) else {
+            continue;
+        };
         let id = OperationId::new(format!("install-{component}"))?;
         let summary = format!(
             "Install {}",
@@ -372,8 +380,10 @@ mod tests {
     }
 
     fn temp_definitions() -> PathBuf {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let serial = NEXT.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir()
-            .join(format!("forge-core-planner-{}", std::process::id()));
+            .join(format!("forge-core-planner-{}-{serial}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("profiles")).expect("profiles");
         fs::create_dir_all(root.join("components")).expect("components");
@@ -446,11 +456,11 @@ mod tests {
         assert_eq!(first.selected_components.len(), 2);
         assert_eq!(first.operations.len(), 2);
         assert!(matches!(
-            first.operations[0].kind,
+            &first.operations[0].kind,
             OperationKind::InstallPackages { .. }
         ));
         assert!(matches!(
-            first.operations[1].kind,
+            &first.operations[1].kind,
             OperationKind::SetServiceEnabled { enabled: true, .. }
         ));
         assert_eq!(first.fingerprint, PlanFingerprint::calculate(&first));
@@ -514,7 +524,7 @@ mod tests {
         let plan = planner.plan(&registry, request()).expect("plan");
         assert!(plan.warnings.iter().any(|warning| warning.code == "file-planning-deferred"));
         assert!(plan.operations.iter().all(|operation| !matches!(
-            operation.kind,
+            &operation.kind,
             OperationKind::DeployFile { .. }
         )));
     }
