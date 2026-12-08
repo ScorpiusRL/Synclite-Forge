@@ -134,6 +134,7 @@ fn systemctl_query(action: &'static str, service: &str) -> Result<Option<bool>, 
     }
 }
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
     #[test]
