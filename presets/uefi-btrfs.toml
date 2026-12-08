@@ -1,0 +1,5 @@
+schema_version = 1
+
+id = "uefi-btrfs"
+name = "UEFI + Btrfs"
+description = "Single-disk UEFI layout with a Btrfs root. Subvolume layout is not decided yet."

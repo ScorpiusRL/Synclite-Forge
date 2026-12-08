@@ -1,0 +1,6 @@
+schema_version = 1
+
+id = "workstation"
+name = "Workstation"
+description = "Command-line base plus a graphical desktop session."
+components = ["base", "shell", "desktop"]

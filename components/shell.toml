@@ -1,0 +1,14 @@
+schema_version = 1
+
+id = "shell"
+name = "Fish shell"
+description = "Interactive shell with managed user configuration."
+dependencies = ["base"]
+conflicts = ["zsh"]
+
+[desired_state]
+packages = ["fish"]
+
+[[desired_state.files]]
+source = "files/fish/config.fish"
+destination = ".config/fish/config.fish"

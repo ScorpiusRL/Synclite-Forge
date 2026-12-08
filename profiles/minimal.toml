@@ -1,0 +1,6 @@
+schema_version = 1
+
+id = "minimal"
+name = "Minimal"
+description = "A small command-line environment."
+components = ["base", "shell"]

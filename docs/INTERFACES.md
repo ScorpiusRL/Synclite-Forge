@@ -189,7 +189,73 @@ impl DefinitionRegistry {
 
 The actual TOML DTO structs stay private to this crate unless there is a concrete tooling use case for exporting a schema. Other crates consume the resulting domain values, not deserialized TOML structs.
 
-Loading fails clearly for unreadable files, malformed TOML, unsupported schema versions, invalid identifiers, duplicate definitions, unknown required fields and invalid references. No partial registry is returned as though it were complete.
+**Definition layout (implemented)**
+
+`DefinitionRegistry::load(root)` treats `root` as the definition root and reads exactly three directories, matching the repository layout in [ARCHITECTURE.md](ARCHITECTURE.md):
+
+```text
+<root>/
+├── profiles/*.toml
+├── components/*.toml
+└── presets/*.toml
+```
+
+All three directories are required. Only regular `*.toml` files directly inside them are read; other entries are ignored and the tree is not walked recursively. Entries are visited in sorted order. Every path is canonicalized and must resolve inside the canonical root before the file is opened, and a `.toml` entry that resolves to a directory is rejected. These checks run once, immediately before reading; they do not replace the runtime containment checks that `forge-system` performs before a filesystem operation.
+
+**Document schema (version 1)**
+
+Every document declares `schema_version`. This build accepts only `1` and rejects any other value with `DefinitionError::UnsupportedSchemaVersion` instead of reinterpreting the document with the current rules. Unknown fields are rejected at every level, so a newer document cannot silently lose declarations.
+
+```toml
+# profiles/minimal.toml
+schema_version = 1
+id = "minimal"
+name = "Minimal"
+description = "Optional."
+components = ["base", "shell"]
+```
+
+```toml
+# components/shell.toml
+schema_version = 1
+id = "shell"
+name = "Fish shell"
+description = "Optional."
+dependencies = ["base"]
+conflicts = ["zsh"]
+
+[desired_state]
+packages = ["fish"]
+
+[[desired_state.files]]
+source = "files/fish/config.fish"
+destination = ".config/fish/config.fish"
+
+[[desired_state.services]]
+name = "NetworkManager.service"
+enabled = true
+```
+
+```toml
+# presets/uefi-ext4.toml
+schema_version = 1
+id = "uefi-ext4"
+name = "UEFI + ext4"
+description = "Metadata only; partitioning is not implemented."
+```
+
+`desired_state` and each of its lists are optional and may be empty. `desired_state.files[].source` is repository-relative and `destination` is relative to the target root or target home selected by the plan; both are validated by `DesiredFile::new`. Packages, services and identifiers are created through their domain constructors. No field accepts a command, script, hook or executable, and no document may choose a disk, user or target root: those remain request-time decisions owned by `forge-core`.
+
+**Integrity rules**
+
+- Identifiers, package names, service names and managed paths are validated by domain constructors. Display names must be non-empty, trimmed, free of control characters and at most 200 characters.
+- Identifiers are unique per definition kind; a duplicate error names both files involved.
+- Repeated references are rejected: a profile listing the same component twice, or a component repeating a dependency, conflict or desired-state entry.
+- A component may not depend on or conflict with itself.
+- Every component referenced by a profile, and every declared dependency and conflict, must exist in the registry. References are checked after all documents are read, so file order cannot change the result.
+- Loading is all-or-nothing: when any document fails, no registry is returned.
+
+Loading fails clearly for unreadable files, malformed TOML, unsupported schema versions, invalid identifiers, duplicate definitions, unknown fields and invalid references.
 
 The registry checks document structure and referential integrity. The application planner in `forge-core` resolves transitive dependencies, cycles, compatibility, conflicts and deterministic order for a particular request.
 

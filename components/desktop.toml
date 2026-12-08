@@ -1,0 +1,14 @@
+schema_version = 1
+
+id = "desktop"
+name = "Desktop session"
+description = "Hyprland compositor started by a display manager."
+dependencies = ["shell"]
+conflicts = []
+
+[desired_state]
+packages = ["hyprland", "sddm"]
+
+[[desired_state.services]]
+name = "sddm.service"
+enabled = true
