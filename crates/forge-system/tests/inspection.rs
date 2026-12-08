@@ -51,7 +51,7 @@ fn inspector_reads_os_metadata_from_explicit_target_root() {
     fs::create_dir_all(root.join("etc")).expect("create etc");
     fs::write(root.join("etc/os-release"), "ID=arch\nVERSION_ID=rolling\n")
         .expect("write os-release");
-    let target = TargetContext::setup(&root, None).expect("target context");
+    let target = TargetContext::setup(root.clone(), None).expect("target context");
     let inspector = ArchSystemInspector::default();
 
     let snapshot = inspector.inspect(&target, &InspectionScope::operating_system())
