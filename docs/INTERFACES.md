@@ -505,6 +505,8 @@ let plan = planner.plan(&registry, request)?;
 
 - Only ExecutionMode::Setup is accepted; Full Install requests fail before inspection.
 - Selected profiles are validated, sorted and expanded through transitive component dependencies. Dependencies are ordered deterministically; cycles and selected-component conflicts are rejected.
+- Operations are emitted in component topological order. Package and service operations are grouped per component, so every operation of a prerequisite component precedes operations of dependent components. Each operation lists the operations of its transitive prerequisites in `depends_on`; a service operation also depends on the package operation of its own component.
+- Generated operation identifiers are derived from deterministic topological positions, so they stay within the domain identifier limit even when a component identifier is already 128 characters.
 - Desired packages and service enablement are compared with read-only observations from SystemInspector. Only known differences become typed operations. Unknown or missing observations produce warnings rather than being treated as an absent package or disabled service.
 - Desired file entries are reported as deferred. The current schema does not declare an explicit file target scope, and the planner does not yet have content comparison; it therefore generates no file deployment operation.
 - The resulting InstallationPlan is structurally validated and receives its canonical domain fingerprint. The workflow does not execute operations or create approval.

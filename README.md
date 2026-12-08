@@ -6,7 +6,7 @@ Synclite Forge is a modular installer and configuration manager for **Arch Linux
 
 ## Project status
 
-**Foundation in progress.** The Rust workspace, crate boundaries, architecture decision register, the canonical domain model and the declarative definition loader are present. Versioned TOML profiles, components and presets load into a validated registry. A first read-only system-inspection layer is implemented for OS metadata, pacman package state, managed-file metadata and live-host systemd status. The initial `forge-core` Setup planner resolves component dependencies, detects conflicts and compares package/service state to generate a deterministic, fingerprinted plan. File deployment, user approval orchestration, execution, TUI screens and installation workflows are not implemented yet.
+**Foundation in progress.** The Rust workspace, crate boundaries, architecture decision register, the canonical domain model and the declarative definition loader are present. Versioned TOML profiles, components and presets load into a validated registry. A first read-only system-inspection layer is implemented for OS metadata, pacman package state, managed-file metadata and live-host systemd status. The initial `forge-core` Setup planner resolves component dependencies, detects conflicts and compares package/service state to generate a deterministic, dependency-ordered, fingerprinted plan. File deployment, user approval orchestration, execution, TUI screens and installation workflows are not implemented yet.
 
 ## Two operating modes
 
