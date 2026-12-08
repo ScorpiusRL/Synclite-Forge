@@ -38,7 +38,9 @@ No successful provider return may be treated as proof of the desired state; a ve
 - Every declared dependency must already be Succeeded; Skipped, Failed, RequiresReboot and NeedsUserAction do not satisfy dependencies.
 - A Succeeded result requires verification for the same operation ID.
 - Unknown operation IDs and invalid transitions are errors.
+- A run ID is created once and cannot overwrite an existing report; subsequent saves update only that run.
 - State is persisted after each transition. If saving fails, the in-memory transition is reverted.
+- An empty approved plan completes immediately and emits both RunStarted and RunFinished.
 - NeedsUserAction is not considered a completed run.
 - Run reports are domain values; persistent serialization and migrations remain owned by `forge-executor`.
 
