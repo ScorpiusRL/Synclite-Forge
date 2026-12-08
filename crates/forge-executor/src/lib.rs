@@ -12,4 +12,5 @@ pub mod state;
 
 pub use error::ExecutionError;
 pub use operation::{ExecutionEvent, ExecutionEventKind};
+pub use runner::ExecutionRunner;
 pub use state::{ExecutionSession, InMemoryRunStore, RunStore};
