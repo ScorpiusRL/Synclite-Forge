@@ -26,7 +26,7 @@ impl<S: RunStore> ExecutionRunner<S> {
         store: S,
     ) -> Result<(Self, ExecutionEvent), ExecutionError> {
         let session = ExecutionSession::new(plan, run_id);
-        store.save(&session.report())?;
+        store.create(&session.report())?;
         let event = ExecutionEvent {
             run_id: session.run_id().clone(),
             operation_id: None,
