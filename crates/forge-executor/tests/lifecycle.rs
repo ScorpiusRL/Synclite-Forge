@@ -100,7 +100,7 @@ fn runner_requires_verification_and_persists_terminal_report() {
         .finish(&service, OperationStatus::Succeeded, Some(verification("enable-sshd")), None)
         .expect("verified service");
     assert!(events.iter().any(|event| matches!(
-        event.kind,
+        &event.kind,
         ExecutionEventKind::RunFinished { completed: true }
     )));
     assert!(runner.report().completed);
