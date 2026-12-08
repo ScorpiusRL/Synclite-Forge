@@ -1,9 +1,6 @@
 //! Deterministic, read-only desired-state planning.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 use forge_components::DefinitionRegistry;
 use forge_domain::{
@@ -350,7 +347,7 @@ mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
 
     use super::*;
-    use std::{fs, path::PathBuf, sync::Mutex};
+    use std::{fs, path::PathBuf, sync::{Mutex, atomic::{AtomicU64, Ordering}}};
 
     use forge_domain::{
         OperatingSystemInfo, PackageObservation, ServiceObservation, TargetUser,
@@ -552,7 +549,7 @@ mod tests {
         let root = temp_definitions();
         fs::write(
             root.join("components/editor.toml"),
-            "schema_version = 1\\nid = \\"editor\\"\\nname = \\"Editor\\"\\ndependencies = [\\"base\\"]\\nconflicts = [\\"base\\"]\\n",
+            "schema_version = 1\nid = \"editor\"\nname = \"Editor\"\ndependencies = [\"base\"]\nconflicts = [\"base\"]\n",
         )
         .expect("replace component fixture");
         let registry = DefinitionRegistry::load(&root).expect("registry");
