@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 use forge_domain::{
     ApprovedPlan, ExecutionMode, InstallationPlan, Operation, OperationId, OperationKind,
     OperationRisk, OperationTarget, PackageName, PlanAssumption, PlanFingerprint, PlanId,
