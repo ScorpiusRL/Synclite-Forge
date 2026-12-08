@@ -75,3 +75,25 @@ fn offline_service_state_is_unknown_not_false() {
     assert_eq!(observation.active, None);
     let _ = fs::remove_dir_all(root);
 }
+
+
+#[cfg(unix)]
+#[test]
+#[allow(clippy::expect_used)]
+fn rejects_pacman_metadata_symlink_outside_target() {
+    use std::os::unix::fs::symlink;
+    let root = temp_root("pacman-symlink");
+    let outside = temp_root("pacman-outside");
+    let package_dir = root.join("var/lib/pacman/local/evil-1-1");
+    fs::create_dir_all(&package_dir).expect("create package directory");
+    fs::write(outside.join("desc"), "%NAME%\nevil\n\n%VERSION%\n1-1\n")
+        .expect("write outside metadata");
+    symlink(outside.join("desc"), package_dir.join("desc")).expect("create metadata symlink");
+
+    let target = ResolvedTarget::new(&root).expect("resolve target");
+    let error = ArchPackageDbProvider.installed(&target, None)
+        .expect_err("metadata symlink must be rejected");
+    assert!(matches!(error, forge_system::SystemError::PathEscape { .. }));
+    let _ = fs::remove_dir_all(root);
+    let _ = fs::remove_dir_all(outside);
+}
