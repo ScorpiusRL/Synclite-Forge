@@ -162,3 +162,21 @@ fn empty_approved_plan_finishes_immediately() {
         Some(ExecutionEventKind::RunFinished { completed: true })
     ));
 }
+
+#[test]
+fn session_allows_only_one_running_operation() {
+    let plan = approved_plan();
+    let (mut runner, _) = ExecutionRunner::new(
+        &plan,
+        RunId::new("run-single-flight").expect("valid run id"),
+        InMemoryRunStore::default(),
+    )
+    .expect("runner");
+    runner
+        .start(&OperationId::new("install-base").expect("valid id"))
+        .expect("start first operation");
+    let error = runner
+        .start(&OperationId::new("enable-sshd").expect("valid id"))
+        .expect_err("second operation cannot run concurrently");
+    assert!(matches!(error, ExecutionError::OperationAlreadyRunning { .. }));
+}
