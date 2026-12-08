@@ -1,0 +1,26 @@
+//! Structured errors for the execution lifecycle.
+
+use forge_domain::{OperationStatus, RunId};
+use thiserror::Error;
+
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum ExecutionError {
+    #[error("operation {0} does not exist in this run")]
+    OperationNotFound(String),
+    #[error("operation {0} is not pending")]
+    OperationNotPending(String),
+    #[error("operation {operation} cannot start before dependency {dependency} succeeds")]
+    DependencyNotSucceeded { operation: String, dependency: String },
+    #[error("operation {running} is already running; cannot start {requested}")]
+    OperationAlreadyRunning { running: String, requested: String },
+    #[error("operation {operation} is not currently running")]
+    OperationNotRunning { operation: String },
+    #[error("operation {operation} cannot transition from {from:?} to {to:?}")]
+    InvalidTransition { operation: String, from: OperationStatus, to: OperationStatus },
+    #[error("operation {0} cannot succeed without a satisfied verification result")]
+    VerificationRequired(String),
+    #[error("run {0} is already complete")]
+    RunAlreadyCompleted(RunId),
+    #[error("run store lock was poisoned")]
+    StorePoisoned,
+}
