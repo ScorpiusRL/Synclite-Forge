@@ -19,6 +19,10 @@ pub enum ExecutionError {
     InvalidTransition { operation: String, from: OperationStatus, to: OperationStatus },
     #[error("operation {0} cannot succeed without a satisfied verification result")]
     VerificationRequired(String),
+    #[error("run {0} already exists")]
+    RunAlreadyExists(RunId),
+    #[error("run {0} does not exist in the store")]
+    RunNotFound(RunId),
     #[error("run {0} is already complete")]
     RunAlreadyCompleted(RunId),
     #[error("run store lock was poisoned")]
