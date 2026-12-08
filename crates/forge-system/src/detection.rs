@@ -91,6 +91,7 @@ fn parse_os_release_value(raw: &str) -> Option<String> {
     else { Some(raw.to_owned()) }
 }
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
     #[test]
