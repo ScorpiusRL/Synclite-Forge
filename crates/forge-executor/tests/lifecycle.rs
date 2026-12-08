@@ -180,3 +180,24 @@ fn session_allows_only_one_running_operation() {
         .expect_err("second operation cannot run concurrently");
     assert!(matches!(error, ExecutionError::OperationAlreadyRunning { .. }));
 }
+
+#[test]
+fn failure_blocks_following_operations_until_recovery_is_defined() {
+    let plan = approved_plan();
+    let (mut runner, _) = ExecutionRunner::new(
+        &plan,
+        RunId::new("run-failed").expect("valid run id"),
+        InMemoryRunStore::default(),
+    )
+    .expect("runner");
+    let install = OperationId::new("install-base").expect("valid id");
+    runner.start(&install).expect("start install");
+    runner
+        .finish(&install, OperationStatus::Failed, None, Some("simulated failure".into()))
+        .expect("record failure");
+
+    let error = runner
+        .start(&OperationId::new("enable-sshd").expect("valid id"))
+        .expect_err("failed run must not continue");
+    assert!(matches!(error, ExecutionError::RunBlocked { .. }));
+}
