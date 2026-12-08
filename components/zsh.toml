@@ -1,0 +1,10 @@
+schema_version = 1
+
+id = "zsh"
+name = "Z shell"
+description = "Alternative interactive shell; exclusive with the Fish component."
+dependencies = ["base"]
+conflicts = ["shell"]
+
+[desired_state]
+packages = ["zsh"]

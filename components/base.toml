@@ -1,0 +1,14 @@
+schema_version = 1
+
+id = "base"
+name = "Base system"
+description = "Core command-line packages and networking."
+dependencies = []
+conflicts = []
+
+[desired_state]
+packages = ["git", "vim"]
+
+[[desired_state.services]]
+name = "NetworkManager.service"
+enabled = true

@@ -1,0 +1,5 @@
+schema_version = 1
+
+id = "uefi-ext4"
+name = "UEFI + ext4"
+description = "Single-disk UEFI layout with an ext4 root. Partitioning is not implemented yet."
