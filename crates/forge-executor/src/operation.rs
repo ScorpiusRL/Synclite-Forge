@@ -6,8 +6,14 @@ use forge_domain::{OperationId, OperationStatus, RunId};
 pub enum ExecutionEventKind {
     RunStarted,
     OperationStarted,
-    OperationFinished { status: OperationStatus },
-    RunFinished { completed: bool },
+    OperationFinished {
+        status: OperationStatus,
+    },
+    /// Emitted only when every operation reached a successful terminal state
+    /// (`Succeeded` or `Skipped`). Paused runs never produce this event.
+    RunFinished {
+        completed: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

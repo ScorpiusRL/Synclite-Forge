@@ -3,8 +3,8 @@
 use std::{collections::BTreeMap, sync::Mutex};
 
 use forge_domain::{
-    ApprovedPlan, OperationId, OperationResult, OperationStatus, PlanFingerprint, PlanId,
-    RunId, RunReport, VerificationOutcome, VerificationResult,
+    ApprovedPlan, OperationId, OperationResult, OperationStatus, PlanFingerprint, PlanId, RunId,
+    RunReport, VerificationOutcome, VerificationResult,
 };
 
 use crate::ExecutionError;
@@ -79,7 +79,9 @@ impl ExecutionSession {
         if current != OperationStatus::Pending {
             return Err(ExecutionError::OperationNotPending(operation_id.to_string()));
         }
-        if let Some(running) = self.results.iter().find(|result| result.status == OperationStatus::Running) {
+        if let Some(running) =
+            self.results.iter().find(|result| result.status == OperationStatus::Running)
+        {
             return Err(ExecutionError::OperationAlreadyRunning {
                 running: running.operation_id.to_string(),
                 requested: operation_id.to_string(),
@@ -127,24 +129,23 @@ impl ExecutionSession {
                 to: status,
             });
         }
+        if let Some(result) = &verification {
+            if result.operation_id != *operation_id {
+                return Err(ExecutionError::VerificationOperationMismatch {
+                    operation: operation_id.to_string(),
+                    verification_operation: result.operation_id.to_string(),
+                });
+            }
+        }
         if status == OperationStatus::Succeeded
-            && verification.as_ref().is_none_or(|result| result.outcome != VerificationOutcome::Satisfied)
+            && verification
+                .as_ref()
+                .is_none_or(|result| result.outcome != VerificationOutcome::Satisfied)
         {
             return Err(ExecutionError::VerificationRequired(operation_id.to_string()));
         }
-        if verification.as_ref().is_some_and(|result| result.operation_id != *operation_id) {
-            return Err(ExecutionError::InvalidTransition {
-                operation: operation_id.to_string(),
-                from: OperationStatus::Running,
-                to: status,
-            });
-        }
-        self.results[index] = OperationResult {
-            operation_id: operation_id.clone(),
-            status,
-            verification,
-            message,
-        };
+        self.results[index] =
+            OperationResult { operation_id: operation_id.clone(), status, verification, message };
         Ok(())
     }
 
@@ -169,8 +170,12 @@ impl ExecutionSession {
     }
 
     fn is_complete(&self) -> bool {
+        // Only operations that reached a successful terminal state count toward
+        // completion. Failed, RequiresReboot and NeedsUserAction keep the run
+        // incomplete, so a finishing operation can never report a successful
+        // run.
         self.results.iter().all(|result| {
-            !matches!(result.status, OperationStatus::Pending | OperationStatus::Running | OperationStatus::NeedsUserAction)
+            matches!(result.status, OperationStatus::Succeeded | OperationStatus::Skipped)
         })
     }
 }
@@ -211,5 +216,25 @@ impl RunStore for InMemoryRunStore {
     fn load(&self, run_id: &RunId) -> Result<Option<RunReport>, ExecutionError> {
         let reports = self.reports.lock().map_err(|_| ExecutionError::StorePoisoned)?;
         Ok(reports.get(run_id).cloned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used)]
+
+    use super::*;
+
+    #[test]
+    fn poisoned_store_reports_error_instead_of_panicking() {
+        let store = InMemoryRunStore::default();
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = store.reports.lock().expect("lock the store");
+            panic!("intentionally poison the store mutex");
+        }));
+        assert!(poisoned.is_err(), "the poisoning closure must unwind");
+
+        let run_id = RunId::new("run-poisoned").expect("valid run id");
+        assert_eq!(store.load(&run_id), Err(ExecutionError::StorePoisoned));
     }
 }
