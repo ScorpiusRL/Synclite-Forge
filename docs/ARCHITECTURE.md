@@ -214,6 +214,8 @@ Providers perform environment-specific work behind narrow interfaces:
 
 Provider implementations return structured results and errors. Avoid parsing human-oriented command output when a stable machine-readable interface exists.
 
+**Current implementation status:** `forge-system` now has a read-only `ArchSystemInspector`, canonical target-root resolution, pacman local-database inspection, managed-file metadata inspection and a live-host systemd status adapter. It does not yet inspect hardware or storage and exposes no mutating provider implementation. Offline systemd state is reported as unknown. These limits are intentional until the privilege boundary and storage/file mutation contracts are implemented.
+
 ---
 
 ## 5. Rust workspace
