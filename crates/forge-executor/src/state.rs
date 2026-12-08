@@ -164,6 +164,9 @@ impl ExecutionSession {
 
 /// Storage contract for run reports. Persistent encoding belongs to this crate.
 pub trait RunStore: Send + Sync {
+    /// Insert a new run without replacing an existing run with the same ID.
+    fn create(&self, report: &RunReport) -> Result<(), ExecutionError>;
+    /// Persist a checkpoint for a run that was previously created.
     fn save(&self, report: &RunReport) -> Result<(), ExecutionError>;
     fn load(&self, run_id: &RunId) -> Result<Option<RunReport>, ExecutionError>;
 }
@@ -174,8 +177,20 @@ pub struct InMemoryRunStore {
 }
 
 impl RunStore for InMemoryRunStore {
+    fn create(&self, report: &RunReport) -> Result<(), ExecutionError> {
+        let mut reports = self.reports.lock().map_err(|_| ExecutionError::StorePoisoned)?;
+        if reports.contains_key(&report.run_id) {
+            return Err(ExecutionError::RunAlreadyExists(report.run_id.clone()));
+        }
+        reports.insert(report.run_id.clone(), report.clone());
+        Ok(())
+    }
+
     fn save(&self, report: &RunReport) -> Result<(), ExecutionError> {
         let mut reports = self.reports.lock().map_err(|_| ExecutionError::StorePoisoned)?;
+        if !reports.contains_key(&report.run_id) {
+            return Err(ExecutionError::RunNotFound(report.run_id.clone()));
+        }
         reports.insert(report.run_id.clone(), report.clone());
         Ok(())
     }
