@@ -39,7 +39,19 @@ Rules:
 
 ## Initial executable behavior
 
-The `forge` binary is deliberately non-destructive. It only displays help/bootstrap information and clearly reports that inspection and validation are not implemented. Placeholder commands must never imply that work was performed.
+The `forge` binary is deliberately non-destructive. It implements three read-only commands over the `forge-core` application surface:
+
+```bash
+forge validate --definitions <PATH>
+forge inspect  --target-root <PATH> [--all-packages | --package <NAME> ...] [--service <UNIT> ...]
+forge plan     --definitions <PATH> --target-root <PATH> --profile <ID> ... [--plan-id <ID>]
+```
+
+`validate` loads and validates the complete definitions tree. `inspect` reads OS metadata, selected pacman records and systemd unit state from an explicit target root. `plan` builds a deterministic, fingerprinted Setup plan and prints it without applying anything.
+
+The binary never partitions, formats, installs packages, enables services or creates approvals. Running `forge` without a subcommand only prints a short read-only banner. Commands that are not implemented yet must state that plainly and must never imply that work was performed.
+
+Application logic lives in `forge-core`: the CLI parses arguments, calls use cases and renders text. It does not depend on `forge-system`, `forge-components` or `forge-executor` directly.
 
 ## Development commands
 
