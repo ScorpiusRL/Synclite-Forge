@@ -6,7 +6,21 @@ Synclite Forge is a modular installer and configuration manager for **Arch Linux
 
 ## Project status
 
-**Foundation in progress.** The Rust workspace, crate boundaries, architecture decision register, the canonical domain model and the declarative definition loader are present. Versioned TOML profiles, components and presets load into a validated registry. A first read-only system-inspection layer is implemented for OS metadata, pacman package state, managed-file metadata and live-host systemd status. The initial `forge-core` Setup planner resolves component dependencies, detects conflicts and compares package/service state to generate a deterministic, dependency-ordered, fingerprinted plan. `forge-executor` has a non-mutating lifecycle scaffold for approved plans, dependency-guarded transitions, verification-gated success, structured events and an in-memory report store. It does not yet invoke system providers or mutate the machine. File deployment, interactive approval orchestration, concrete execution, TUI screens and installation workflows remain unimplemented.
+**Foundation in progress.** The Rust workspace, crate boundaries, architecture decision register, the canonical domain model and the declarative definition loader are present. Versioned TOML profiles, components and presets load into a validated registry. A first read-only system-inspection layer is implemented for OS metadata, pacman package state, managed-file metadata and live-host systemd status. The initial `forge-core` Setup planner resolves component dependencies, detects conflicts and compares package/service state to generate a deterministic, dependency-ordered, fingerprinted plan. The `forge` CLI now exposes this foundation through read-only `validate`, `inspect` and `plan` commands. `forge-executor` has a non-mutating lifecycle scaffold for approved plans, dependency-guarded transitions, verification-gated success, structured events and an in-memory report store. It does not yet invoke system providers or mutate the machine. File deployment, interactive approval orchestration, concrete execution, TUI screens and installation workflows remain unimplemented.
+
+## Command-line interface (read-only)
+
+```bash
+cargo run -p forge-cli -- validate --definitions profiles/
+cargo run -p forge-cli -- inspect --target-root / --package git --service sshd.service
+cargo run -p forge-cli -- plan --definitions . --target-root / --profile workstation
+```
+
+- `validate` loads the whole definitions tree; an invalid or partial tree fails instead of returning a partial registry.
+- `inspect` reads OS metadata, selected pacman records and systemd units from an explicit target root. Unknown observations stay unknown.
+- `plan` prints the selected profiles and components, operations with dependencies, risk and privilege, warnings, assumptions and the canonical fingerprint, then states that nothing was applied.
+
+All three commands are read-only. They never partition, format, install packages, enable services or create an approval. Exit code `0` is success, `1` is an application/inspection failure and `2` is a usage error. A target root and at least one profile must always be given explicitly.
 
 ## Two operating modes
 

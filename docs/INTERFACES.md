@@ -514,7 +514,43 @@ let plan = planner.plan(&registry, request)?;
 - The resulting InstallationPlan is structurally validated and receives its canonical domain fingerprint. The workflow does not execute operations or create approval.
 - Package and service operations are classified as moderate-risk, elevated operations targeting TargetSystem. This is a plan description only; no privileged adapter is available in this milestone.
 
-This is a first planning foundation, not a complete Setup workflow. Application-level inspection/validation services, explicit user approval orchestration, file planning and executor integration remain future work.
+**Implemented application facade (initial)**
+
+The read-only application surface shared by the CLI and TUI is implemented as two small service types instead of the complete sketch above. This follows the split allowance stated earlier: the gap is real, and inspection has no dependency on a validated registry.
+
+```rust
+pub struct ForgeApplication<I> { /* validated registry + SetupPlanner<I> */ }
+
+impl<I: SystemInspector> ForgeApplication<I> {
+    pub fn new(definitions: DefinitionRegistry, inspector: I) -> Self;
+    pub fn load(definitions_root: impl AsRef<Path>, inspector: I)
+        -> Result<Self, ApplicationError>;
+    pub fn definition_summary(&self) -> DefinitionSummary;
+    pub fn create_setup_plan(&self, request: SetupPlanRequest)
+        -> Result<InstallationPlan, ApplicationError>;
+}
+
+impl ForgeApplication<ArchSystemInspector> {
+    pub fn local(definitions_root: impl AsRef<Path>) -> Result<Self, ApplicationError>;
+}
+
+pub struct SystemApplication<I> { /* inspector */ }
+
+impl<I: SystemInspector> SystemApplication<I> {
+    pub fn new(inspector: I) -> Self;
+    pub fn inspect(&self, target: &TargetContext, request: &InspectionRequest)
+        -> Result<SystemSnapshot, ApplicationError>;
+}
+
+impl SystemApplication<ArchSystemInspector> {
+    pub fn local() -> Self;
+}
+```
+
+- `DefinitionSummary` reports the profile, component and preset counts of a validated registry and their total. Loading remains all-or-nothing: an invalid tree returns `ApplicationError::Definitions` and no partial registry escapes.
+- `InspectionRequest` selects OS metadata, a package selection (`None`, `All`, `Named`) and systemd units. Only requested observations are queried; unknown values stay unknown and are never converted into a negative fact by the application layer.
+- `forge-core` re-exports the canonical domain values frontends need to describe requests and render results, so a frontend does not depend on `forge-domain` directly. Neither service exposes provider handles, TOML DTOs or executor internals.
+- Provider errors, definition errors and planning failures stay structured in `ApplicationError`. File planning, explicit approval orchestration, executor integration and Full Install remain future work.
 
 `create_plan` is read-only. `approve_plan` checks that the approval refers to the exact plan fingerprint. A changed target, selected definition, operation list or relevant plan input invalidates approval. Destructive storage operations also require a distinct confirmation naming the exact device and summarizing the actions; a generic "yes" is insufficient.
 
@@ -535,6 +571,21 @@ This is a first planning foundation, not a complete Setup workflow. Application-
 - Bypass plan approval because a command is non-interactive.
 
 If required choices or confirmations are absent, a non-interactive command fails safely and explains what input is missing.
+
+**Implemented read-only commands**
+
+```text
+forge validate --definitions <PATH>
+forge inspect  --target-root <PATH> [--all-packages | --package <NAME> ...] [--service <UNIT> ...]
+forge plan     --definitions <PATH> --target-root <PATH> --profile <ID> ... [--plan-id <ID>]
+```
+
+- `validate` loads the complete definitions tree through `forge-core`, reports profile/component/preset counts and fails without producing a partial report.
+- `inspect` performs a read-only inspection of an explicit target root. It never selects a root implicitly, never invokes a mutating command, and renders unknown observations as unknown.
+- `plan` builds a read-only Setup plan from one or more profile identifiers and prints the profiles, components, operations, dependencies, risks, warnings, assumptions and canonical fingerprint. It states that nothing was applied. No approval is created and no execution is triggered.
+- Exit code `0` means success, `1` an application or inspection failure, and `2` a usage error reported by Clap.
+- `--plan-id` is a recorded identifier only; it does not select a target, user or disk. A missing `--target-root` or `--profile` is a usage error rather than an implicit default.
+- Errors are printed as a context chain. Logs and diagnostics do not include secrets; no command writes to the target root in this milestone.
 
 ### 4.7 `forge-tui` — interactive adapter
 
@@ -703,8 +754,8 @@ Implement the contracts in dependency order, not by building the UI first:
 2. **`forge-components`:** implement TOML DTOs, parsing, validation, conversion and immutable registry. Add valid/invalid fixtures.
 3. **`forge-system`:** implement read-only Setup inspection first, then target-safe file/package/service providers behind traits. Add fake providers and temporary-root tests.
 4. **`forge-executor`:** implement sequential typed dispatch, lifecycle, events, verification and an in-memory run store. Do not implement destructive storage operations.
-5. **`forge-core`:** implement definition validation, dependency resolution, read-only plan generation, plan approval and orchestration.
-6. **`forge-cli`:** connect `inspect`, `validate` and `plan` to core use cases.
+5. **`forge-core`:** implement definition validation, dependency resolution, read-only plan generation, plan approval and orchestration. Definition loading, read-only inspection and Setup planning are implemented; approval orchestration is not.
+6. **`forge-cli`:** connect `validate`, `inspect` and `plan` to core use cases. Implemented as read-only adapters; execution and approval commands are not.
 7. **`forge-tui`:** consume the same core API and display structured events.
 
 The interface milestone is complete when:
